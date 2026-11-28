@@ -136,6 +136,40 @@ PACKAGE = SkillPackage(
     repository="kajisho5/remotion-ffmpeg-skill", role="measurement-driven Remotion compositions over the footage")
 
 
+# a production with no source media (ADR-152): the compositions that draw the copy from nothing, and what the blank run takes of the contract's pipeline
+BLANK_COMPOSITIONS = ("Captioned", "Titled")
+BLANK_ARGS = ("comp", "project", "duration", "size", "cards", "music", "beats", "style", "font_file")
+
+
+def blank_name(comp: str) -> str:
+    """Where pipeline.py writes a blank render with no music (its own rule: `<out-dir>/blank_<comp>.mp4`; with music the music's stem leads instead)."""
+    return f"blank_{comp}.mp4"
+
+
+def srt_of(cards: List[Dict[str, Any]], duration: float) -> str:
+    """The cards as an SRT, each card on screen for its equal share of the length (the cue file Captioned reads; text kept as written)."""
+    def ts(x: float) -> str:
+        ms = int(round(x * 1000))
+        return f"{ms // 3600000:02d}:{ms // 60000 % 60:02d}:{ms // 1000 % 60:02d},{ms % 1000:03d}"
+    n = len(cards)
+    rows = []
+    for k, c in enumerate(cards):
+        a, b = duration * k / n, duration * (k + 1) / n
+        text = str(c.get("title") or "") + (("\n" + str(c["subtitle"])) if c.get("subtitle") else "")
+        rows.append(f"{k + 1}\n{ts(a)} --> {ts(b)}\n{text}\n")
+    return "\n".join(rows)
+
+
+def chapters_of(cards: List[Dict[str, Any]], duration: float) -> str:
+    """The cards as `TIME TITLE` lines (YouTube's chapter format, the file Titled reads), one card per equal share."""
+    n = len(cards)
+    rows = []
+    for k, c in enumerate(cards):
+        t = int(round(duration * k / n))
+        rows.append(f"{t // 3600}:{t // 60 % 60:02d}:{t % 60:02d} {c.get('title')}" if t >= 3600 else f"{t // 60}:{t % 60:02d} {c.get('title')}")
+    return "\n".join(rows) + "\n"
+
+
 def render_name(input_path: str, comp: str) -> str:
     """Where pipeline.py writes the render (its own rule: `<out-dir>/<input stem>_<comp>.mp4`)."""
     return f"{Path(input_path).stem}_{comp}.mp4"
@@ -243,6 +277,8 @@ class RemotionAdapter(ToolAdapter):
         args = dict(op.args)
         if op.tool != TOOL_PIPELINE:
             raise ToolError(f"{SKILL_ID} adapter does not support {op.tool}")
+        if "blank" in args:   # ADR-152: a production with no source media
+            return self._build_blank(args, paths, timeout)
         unknown = sorted(k for k in args if k not in SENT + ("input", "output"))
         if unknown:
             raise ToolError(f"unknown pipeline argument(s) {unknown} (the agent sends only {', '.join(SENT)}: delivery, brand and chapters are its own)")
@@ -277,11 +313,104 @@ class RemotionAdapter(ToolAdapter):
         argv += [f"--out-dir={os.path.dirname(out)}", "--json", f"--timeout={t:g}"]
         return {"argv": argv, "output": out, "timeout": t, "comp": comp}
 
+    def _build_blank(self, args: Dict[str, Any], paths: Dict[str, str], timeout: Optional[float]) -> Dict[str, Any]:
+        b = args.get("blank")
+        extra = sorted(k for k in args if k not in ("blank", "output"))
+        if not isinstance(b, dict) or extra:
+            raise ToolError(f"a blank production takes blank / output, got {extra or 'no blank object'}")
+        unknown = sorted(k for k in b if k not in BLANK_ARGS)
+        if unknown:
+            raise ToolError(f"unknown blank argument(s) {unknown}; known: {', '.join(BLANK_ARGS)}")
+        comp = b.get("comp")
+        if comp not in BLANK_COMPOSITIONS:
+            raise ToolError(f"comp {comp!r} cannot draw from nothing here: one of {', '.join(BLANK_COMPOSITIONS)}")
+        dur = b.get("duration")
+        if isinstance(dur, bool) or not isinstance(dur, (int, float)) or not 1 <= float(dur) <= 600:
+            raise ToolError(f"duration must be 1-600 seconds, got {dur!r}")
+        size = b.get("size")
+        if not isinstance(size, str) or not re.match(r"^\d{3,4}x\d{3,4}$", size) or any(int(x) % 2 for x in size.split("x")):
+            raise ToolError(f"size must be WxH with even sides (e.g. 1080x1920), got {size!r}")
+        cards = b.get("cards")
+        if not isinstance(cards, list) or not cards or any(not isinstance(c, dict) or not str(c.get("title") or "").strip() for c in cards):
+            raise ToolError("cards must be a non-empty list of {title, subtitle?}")
+        project = self._user_path(b.get("project"), "project", paths, directory=True)
+        if not os.path.isfile(os.path.join(project, "package.json")):
+            raise ToolError(f"project {os.path.basename(project)} is not a Remotion project (no package.json: make it with init.py)")
+        out = paths.get(args.get("output"), args.get("output")) if isinstance(args.get("output"), str) else None
+        if not out:
+            raise ToolError("output missing")
+        out = os.path.realpath(os.path.abspath(out))
+        if not self.workspace or not self._within(self.workspace, out):
+            raise ToolError(f"output is outside the workspace: {os.path.basename(out)}")
+        out_dir = os.path.dirname(out)
+        argv = [f"--blank={float(dur):g}", f"--size={size}", f"--project={project}", f"--comp={comp}"]
+        cue_file = os.path.join(out_dir, "blank.cards.srt" if comp == "Captioned" else "blank.chapters.txt")
+        argv.append(f"--{'captions' if comp == 'Captioned' else 'chapters'}={cue_file}")
+        if b.get("style") is not None:
+            if b["style"] not in as_dict(_pipeline_props(self.contract).get("style")).get("enum", []):
+                raise ToolError(f"style {b['style']!r} is not one of the contract's: {as_dict(_pipeline_props(self.contract).get('style')).get('enum')}")
+            argv.append(f"--style={b['style']}")
+        music = self._user_path(b["music"], "music", paths) if b.get("music") is not None else None
+        if music:
+            argv.append(f"--music={music}")
+        if b.get("beats") is True:
+            if not music:
+                raise ToolError("beats measure the music's beat grid: give the music")
+            argv.append("--beats")
+        if b.get("font_file") is not None:
+            argv.append(f"--font-file={self._user_path(b['font_file'], 'font_file', paths)}")
+        t = max(1.0, min(86400.0, float(timeout or self.default_timeout)))
+        argv += [f"--out-dir={out_dir}", "--json", f"--timeout={t:g}"]
+        if self.policy is not None:
+            self.policy.check_output(out, [p for p in (music,) if p])
+        return {"blank": True, "argv": argv, "out_dir": out_dir, "timeout": t, "comp": comp, "cue_file": cue_file, "duration": float(dur), "cards": cards, "size": size,
+                "music": music, "output": out}
+
     def preview(self, op: Operation, paths: Dict[str, str]) -> List[str]:
         try:
             return [" ".join(["pipeline.py"] + self.build(op, paths)["argv"])]
         except ToolError as e:
             return [f"<refused: {e}>"]
+
+    def _run_blank(self, op: Operation, b: Dict[str, Any], t0: float, dry_run: bool, attempt: int) -> ToolResult:
+        command = " ".join(["pipeline.py"] + b["argv"])
+        if dry_run:
+            return ToolResult(op.id, op.tool, True, 0, None, {"skill": {"id": SKILL_ID, "version": self.version}, "status": "dry_run", "commands": [command]},
+                              [command], "", round(time.time() - t0, 3), attempt, True)
+        if "blank" not in as_dict(_pipeline_props(self.contract)):
+            return self._fail(op, attempt, dry_run, t0, 127, "missing_tool", f"remotion-ffmpeg-skill {self.version} has no --blank (0.19 and later)")
+        Path(b["out_dir"]).mkdir(parents=True, exist_ok=True)
+        # the cue file is the agent's own intermediate (the cards as written), in the step's job folder
+        Path(b["cue_file"]).write_text(srt_of(b["cards"], b["duration"]) if b["comp"] == "Captioned" else chapters_of(b["cards"], b["duration"]), encoding="utf-8")
+        code, out, err = self._call("pipeline", b["argv"], b["timeout"] * 3 + PROCESS_MARGIN)
+        tail = "\n".join(err.strip().splitlines()[-12:])
+        if code == 124:
+            return self._fail(op, attempt, dry_run, t0, 124, "TIMEOUT", "remotion-ffmpeg-skill pipeline exceeded its time limit", retryable=True)
+        try:
+            doc = one_json_document(out, "remotion-ffmpeg-skill pipeline")
+        except ToolError as e:
+            return self._fail(op, attempt, dry_run, t0, code if code else 9, "INVALID_OUTPUT", f"{e} (exit {code}) {tail[-300:]}".strip())
+        if doc.get("status") != "completed":
+            kind = str(doc.get("kind") or "failed")
+            return self._fail(op, attempt, dry_run, t0, code if code else 1, kind if kind in ERROR_CLASSES else "failed", str(doc.get("error") or tail or "")[:1200], retryable=kind == "timeout")
+        render = str(doc.get("render") or "")
+        why: List[str] = []
+        if doc.get("verified") is not True:
+            why.append("the render is not verified against its timeline")
+        if not render or os.path.dirname(os.path.realpath(render)) != os.path.realpath(b["out_dir"]) or not os.path.basename(render).endswith(f"_{b['comp']}.mp4"):
+            why.append(f"render {os.path.basename(render)!r} is not a {b['comp']} render in the step's folder")
+        elif not os.path.isfile(render) or os.path.getsize(render) == 0:
+            why.append("the render is missing or empty although the Skill reported success")
+        steps = [as_dict(s).get("step") for s in doc.get("steps") or []]
+        if steps[-1:] != ["draw"]:
+            why.append(f"the steps {steps} do not end with the draw")
+        if why or code != 0:
+            return self._fail(op, attempt, dry_run, t0, code if code else 9, "INVALID_OUTPUT", "remotion-ffmpeg-skill result not admitted: " + "; ".join(why or [f"exit {code} with a completed result"]))
+        data = {"skill": {"id": SKILL_ID, "version": self.version}, "status": "ok", "blank": True, "comp": b["comp"], "output": os.path.realpath(render), "render": os.path.realpath(render),
+                "verified": True, "look": doc.get("look"), "timeline": doc.get("timeline"), "size": b["size"], "duration": b["duration"], "cards": len(b["cards"]),
+                "warnings": [str(w)[:600] for w in doc.get("warnings") or []], "steps": [{k: as_dict(s).get(k) for k in ("step", "status")} for s in doc.get("steps") or []],
+                "commands": [command]}
+        return ToolResult(op.id, op.tool, True, 0, os.path.realpath(render), data, [command], tail, round(time.time() - t0, 3), attempt, False)
 
     def _fail(self, op: Operation, attempt: int, dry_run: bool, t0: float, exit_code: int, code: str, message: str, retryable: bool = False) -> ToolResult:
         data: Dict[str, Any] = {"skill": {"id": SKILL_ID, "version": self.version}, "status": "failed",
@@ -294,6 +423,8 @@ class RemotionAdapter(ToolAdapter):
             b = self.build(op, paths, timeout)
         except ToolError as e:
             return self._fail(op, attempt, dry_run, t0, 2, "INVALID_REQUEST", str(e))
+        if b.get("blank"):
+            return self._run_blank(op, b, t0, dry_run, attempt)
         command = " ".join(["pipeline.py"] + b["argv"])
         if dry_run:
             return ToolResult(op.id, op.tool, True, 0, None, {"skill": {"id": SKILL_ID, "version": self.version}, "status": "dry_run", "commands": [command]},
@@ -327,6 +458,11 @@ class RemotionAdapter(ToolAdapter):
                 "look": doc.get("look"), "warnings": [str(w)[:600] for w in doc.get("warnings") or []],
                 "steps": [{k: as_dict(s).get(k) for k in ("step", "status")} for s in doc.get("steps") or []], "commands": [command]}
         return ToolResult(op.id, op.tool, True, 0, b["output"], data, [command], tail, round(time.time() - t0, 3), attempt, False)
+
+
+def _pipeline_props(contract: Dict[str, Any]) -> Dict[str, Any]:
+    tool = next((t for t in contract.get("tools") or [] if isinstance(t, dict) and t.get("name") == "pipeline"), {})
+    return as_dict(as_dict(tool.get("inputSchema")).get("properties"))
 
 
 def comp_ok(comp: Any) -> bool:

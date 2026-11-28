@@ -60,6 +60,17 @@ def main(argv):
             kind = MODE.split(":", 1)[1]
             emit({"status": "failed", "error": f"refused (fake {kind})", "kind": kind, "dry_run": False})
             return {"input": 2, "missing_tool": 3, "timeout": 4}.get(kind, 1)
+        if o.get("blank"):   # ADR-152: no footage: `blank_<comp>.mp4` of the asked length and size, a self-describing fake file the fake media engine probes
+            secs = float(o["blank"])
+            w, h = (int(x) for x in o.get("size", "1920x1080").split("x"))
+            out_dir = Path(o["out-dir"])
+            out_dir.mkdir(parents=True, exist_ok=True)
+            render = out_dir / f"blank_{o['comp']}.mp4"
+            render.write_bytes(json.dumps({"fake": True, "duration": secs, "width": w, "height": h, "codec": "h264", "pix_fmt": "yuv420p", "audio": bool(o.get("music")), "remotion": o["comp"]}).encode())
+            emit({"status": "completed", "dry_run": False, "output": str(render), "timeline": str(out_dir / "blank.timeline.json"), "render": str(render), "deliverable": None,
+                  "look": str(out_dir / "sheet.png"), "verified": MODE != "unverified", "warnings": [],
+                  "steps": [{"step": "measure", "status": "completed", "output": "t.json", "command": "analyze.py --blank"}, {"step": "draw", "status": "completed", "output": str(render), "command": "render.py"}]})
+            return 0
         src = pos[0]
         try:
             meta = json.loads(Path(src).read_bytes().decode())

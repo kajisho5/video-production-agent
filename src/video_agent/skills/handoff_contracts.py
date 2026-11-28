@@ -173,6 +173,8 @@ def handoff_request(skill: str, params: Dict[str, Any]) -> Optional[Dict[str, An
     where its output goes next here. None for a job without a pin. Data for the host; the agent runs nothing."""
     if skill == LAYER_SKILL:
         return layer_handoff_request(params)
+    if skill == "html_scene_render":   # ADR-153: no longer a `job.` handoff; a plan with no source media whose renderer is not installed names the same pinned tool
+        return blank_handoff_request(params)
     p = PINS.get(skill)
     if p is None:
         return None
@@ -213,6 +215,19 @@ def layer_handoff_request(params: Dict[str, Any]) -> Dict[str, Any]:
             "output": "a ProRes 4444 .mov with alpha (and with --segments its .in / .loop / .out pieces next to it)",
             "next": f"give the .mov as motion.layer=<file> with motion.layer.{timing.replace(', ', ' / motion.layer.')}: motion-graphics-skill's rendered_layer places it" + planned,
             "note": p.note}
+
+
+def blank_handoff_request(params: Dict[str, Any]) -> Dict[str, Any]:
+    """The handoff's `contract` block for a plan with no source media (ADR-151) whose renderer is not installed or cannot render here: the pinned tool and
+    the codec the plan asked for; the clip is made by hyperframes-skill's template -> scene -> render, which the adapter runs once it is."""
+    p = PINS["html_scene_render"]
+    prov = p.provides()
+    args = {k: params[k] for k in ("template", "style", "codec", "duration", "width", "height") if params.get(k) is not None}
+    return {"package": p.package, "version": p.version, "source": p.source, "tool": p.tool, "capability": prov.get("id"), "lifecycle": prov.get("lifecycle"), "args": args,
+            "steps": [f"hyperframes-skill/template {params.get('template') or 'style-<name>'} --values <title, subtitle, bpm, aspect>", "hyperframes-skill/scene <the request stretched to the length and the copy>",
+                      f"hyperframes-skill/render <scene> --output clip --codec {params.get('codec') or 'h264'}"], "missing": [],
+            "output": "a video file (.mp4 h264, or .mov ProRes 4444 with alpha), probed by the agent against the plan once it is rendered here",
+            "next": "install hyperframes-skill (Node.js 22+, a headless Chromium) and plan again: the agent runs these steps itself", "note": p.note}
 
 
 def check_pin_against(contract: Dict[str, Any], p: HandoffPin) -> List[str]:

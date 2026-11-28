@@ -1,0 +1,201 @@
+{
+ "name": "motion_brief_slots_20",
+ "blank_briefs": [
+  {
+   "brief": "ネオンで、120BPM、15秒、縦型",
+   "slots": {
+    "motion.style": "neon",
+    "motion.bpm": 120,
+    "motion.duration": 15,
+    "aspect": "9:16"
+   },
+   "questions": []
+  },
+  {
+   "brief": "ミニマルな正方形、10秒",
+   "slots": {
+    "motion.style": "minimal",
+    "aspect": "1:1",
+    "motion.duration": 10
+   },
+   "questions": []
+  },
+  {
+   "brief": "和風で20秒、横型",
+   "slots": {
+    "motion.style": "wafu",
+    "motion.duration": 20,
+    "aspect": "16:9"
+   },
+   "questions": []
+  },
+  {
+   "brief": "グリッチ風 8秒 縦、フォントはNoto Sans JP",
+   "slots": {
+    "motion.style": "glitch",
+    "motion.duration": 8,
+    "aspect": "9:16"
+   },
+   "questions": [
+    "font"
+   ]
+  },
+  {
+   "brief": "スイス風、2分、横型",
+   "slots": {
+    "motion.style": "swiss",
+    "motion.duration": 120,
+    "aspect": "16:9"
+   },
+   "questions": []
+  },
+  {
+   "brief": "コーポレートで30秒、100BPM",
+   "slots": {
+    "motion.style": "corporate",
+    "motion.duration": 30,
+    "motion.bpm": 100
+   },
+   "questions": []
+  },
+  {
+   "brief": "ネオンの透過ループ素材 10秒",
+   "slots": {
+    "motion.style": "neon",
+    "loop": true,
+    "alpha": true,
+    "motion.duration": 10
+   },
+   "questions": []
+  },
+  {
+   "brief": "縦型でネオン",
+   "slots": {
+    "motion.style": "neon",
+    "aspect": "9:16"
+   },
+   "questions": [
+    "motion.duration"
+   ]
+  },
+  {
+   "brief": "15秒、縦型",
+   "slots": {
+    "motion.duration": 15,
+    "aspect": "9:16"
+   },
+   "questions": [
+    "motion.style"
+   ]
+  },
+  {
+   "brief": "レトロ風で15秒",
+   "slots": {
+    "motion.duration": 15
+   },
+   "questions": [
+    "motion.style"
+   ]
+  },
+  {
+   "brief": "Neon, 120 BPM, 15 seconds, vertical",
+   "slots": {
+    "motion.style": "neon",
+    "motion.bpm": 120,
+    "motion.duration": 15,
+    "aspect": "9:16"
+   },
+   "questions": []
+  },
+  {
+   "brief": "A 12-second minimal title card, square",
+   "slots": {
+    "motion.style": "minimal",
+    "motion.duration": 12,
+    "aspect": "1:1"
+   },
+   "questions": []
+  },
+  {
+   "brief": "Swiss style, 90 bpm, 20 s, landscape",
+   "slots": {
+    "motion.style": "swiss",
+    "motion.bpm": 90,
+    "motion.duration": 20,
+    "aspect": "16:9"
+   },
+   "questions": []
+  },
+  {
+   "brief": "Corporate look, 1 min, 16:9, use our brand kit",
+   "slots": {
+    "motion.style": "corporate",
+    "motion.duration": 60,
+    "aspect": "16:9"
+   },
+   "questions": [
+    "brand.kit"
+   ]
+  },
+  {
+   "brief": "glitch opener, 6 sec, 9:16, loop",
+   "slots": {
+    "motion.style": "glitch",
+    "motion.duration": 6,
+    "aspect": "9:16",
+    "loop": true
+   },
+   "questions": []
+  },
+  {
+   "brief": "Wafu style, 25 s, with alpha",
+   "slots": {
+    "motion.style": "wafu",
+    "motion.duration": 25,
+    "alpha": true
+   },
+   "questions": []
+  },
+  {
+   "brief": "neon title, vertical",
+   "slots": {
+    "motion.style": "neon",
+    "aspect": "9:16"
+   },
+   "questions": [
+    "motion.duration"
+   ]
+  },
+  {
+   "brief": "a short opening, 10 s",
+   "slots": {
+    "motion.duration": 10
+   },
+   "questions": [
+    "motion.style"
+   ]
+  },
+  {
+   "brief": "Vintage style for 12 s",
+   "slots": {
+    "motion.duration": 12
+   },
+   "questions": [
+    "motion.style"
+   ]
+  },
+  {
+   "brief": "news style, 10 seconds, square",
+   "slots": {
+    "motion.duration": 10,
+    "aspect": "1:1"
+   },
+   "questions": [
+    "motion.style"
+   ]
+  }
+ ],
+ "expect": {
+  "briefs": 20
+ }
+}

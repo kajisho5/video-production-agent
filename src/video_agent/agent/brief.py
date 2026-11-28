@@ -51,6 +51,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 from ..media.analysis import _scrub
 from ..models import Requirement
 from ..providers import AIRequest, AIResponse
+from . import motion_brief
 from .microphones import AUTOMIX_PHRASES, TRACKS_PHRASES
 from .requirements import KEYWORDS
 
@@ -177,6 +178,27 @@ def parse_brief(text: str) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
         if m and key != "delivery.platform":
             add(key, value, m.group(0))
     return out, unmapped
+
+
+def parse_brief_blank(text: str) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """ADR-150: the rule-based reading of the brief of a production with no source media: (candidates, unmapped, questions) over the motion slots
+    (motion.style / .duration / .bpm, aspect, loop, alpha), in English and Japanese after NFKC. A length is `motion.duration` here (with footage it is
+    unmapped: the programme keeps its own length); an aspect is `aspect`; what cannot be read or must be a file is a question back."""
+    t = normalize(text)
+    durations: List[Tuple[str, float]] = []
+    taken: List[Tuple[int, int]] = []
+    for rx, seconds in _DURATION:
+        for m in rx.finditer(t):
+            if any(a <= m.start() < b for a, b in taken):
+                continue
+            taken.append((m.start(), m.end()))
+            durations.append((m.group(0), float(seconds(m))))
+    found = [(rx.search(t), ratio) for rx, ratio in _ASPECTS]
+    found = [(m, r) for m, r in found if m]
+    ratios = sorted({r for _, r in found})
+    aspect = (ratios[0], found[0][0].group(0)) if len(ratios) == 1 else None
+    conflict = f"Several shapes named ({', '.join(ratios)}): which one?" if len(ratios) > 1 else None
+    return motion_brief.read_brief_slots(t, durations, aspect, conflict)
 
 
 # ---- AI extraction -----------------------------------------------------------------------------------------------------

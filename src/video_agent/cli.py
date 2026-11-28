@@ -13,6 +13,7 @@ from .agent.ingest import IngestError, IngestRecord, fetch_url, is_url, url_fetc
 from .agent import offload as offload_task
 from .capabilities import CapabilityResolver
 from .project import default_plan_path, load_ir, save_ir
+from .project.ir import default_blank_plan_path
 from .service import Service
 
 
@@ -320,7 +321,66 @@ def cmd_plan_offload(args, svc: Service) -> int:
     return 3 if handoff else (0 if rep.ok else 2)
 
 
+def _print_questions(qs, as_json: bool) -> None:
+    if as_json:
+        _print({"status": "needs_answers", "questions": qs}, True)
+        return
+    print("Not planned: the brief leaves these open (nothing is guessed). Answer them and plan again:")
+    for q in qs:
+        print(f"  ? [{q['slot']}] {q['question']}" + (f"  ({', '.join(q['choices'])})" if q.get("choices") else ""))
+        print(f"      answer with: {q['answer_with']}")
+
+
+def cmd_plan_blank(args, svc: Service) -> int:
+    """ADR-151 / ADR-152: no input file = a production with no source media (text-only PV, opening, loop): the brief's motion slots and the copy."""
+    from .agent.blank import NeedsAnswers
+    if args.ai_brief:   # the chat model reads the brief (host provider, ADR-050); the result carries host_request until it has answered
+        from .providers.host import HostProvider
+        svc.provider = HostProvider(model=args.ai_model or "host-chat")
+    try:
+        ir = svc.plan_blank(args.request or "", _kv(args.set), copy=getattr(args, "copy", None), music=getattr(args, "music", None), brief=args.brief or "",
+                            brief_answer=_brief_answer(args), ai_model=args.ai_model or "host-chat", project_name=args.name)
+    except NeedsAnswers as e:
+        _print_questions(e.questions, args.json)
+        return 4
+    except ValueError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    out = args.output or default_blank_plan_path(svc.workspace, ir.doc["project"]["name"])
+    save_ir(ir, out)
+    rep = svc.validate(ir)
+    brief = (ir.doc["request"].get("args") or {}).get("brief")
+    handoff = svc.handoffs(ir)
+    dec = next(d for d in ir.doc["decisions"] if d["type"] == "TRANSFORM")
+    nxt = f"video-agent approve {out} --decision {dec['id']}  then  video-agent render {out}"
+    if args.json:
+        _print({"project": out, "kind": "blank", "summary": ir.doc["plan"]["summary"], "decisions": ir.doc["decisions"], "spec": {k: v for k, v in ir.doc["execution"]["blank"].items() if k != "cards"},
+                "validation": rep.to_dict(), "handoff": handoff, **({"brief": brief} if brief else {}), **({} if handoff else {"next": nxt})}, True)
+    else:
+        print(f"Project IR: {out}")
+        if brief:
+            _print_brief(brief)
+        _print_plan(ir.doc)
+        print("Decisions:")
+        for d in ir.doc["decisions"]:
+            print(f"  [{d['approval']:7s} {d['risk']:6s}] {d['id']}  {d['subject']}: {d['decision']}")
+        for w in rep.warnings:
+            print("  -", w)
+        for e_ in rep.errors:
+            print("  error:", e_)
+        if handoff:
+            _print_handoff(handoff)
+        else:
+            print("Nothing is rendered until you confirm:", nxt)
+    return 3 if handoff else (0 if rep.ok else 2)
+
+
 def cmd_plan(args, svc: Service) -> int:
+    if not args.inputs:
+        return cmd_plan_blank(args, svc)
+    if getattr(args, "copy", None) or getattr(args, "music", None):
+        print("error: --copy and --music belong to a plan with no input file (a production with no source media); with footage use the subtitle and audio keys", file=sys.stderr)
+        return 2
     if any(offload_task.is_card_input(i) for i in args.inputs):
         return cmd_plan_offload(args, svc)
     host = None
@@ -414,6 +474,8 @@ def _print_brief(b: Dict[str, Any]) -> None:
         print(f"  ? \"{u.get('phrase', '')}\" not applied: {u.get('reason', '')}")
     for w in b.get("warnings") or []:
         print(f"  ! {w}")
+    for q in b.get("questions") or []:
+        print(f"  ? [{q['slot']}] {q['question']}" + (f"  ({', '.join(q['choices'])})" if q.get("choices") else "") + f"  -> {q['answer_with']}")
     if b.get("host_request"):
         print("Brief for the chat model (answer it as JSON, then plan again with --brief-requirements FILE):")
         print(json.dumps(b["host_request"], indent=2, ensure_ascii=False, default=str))
@@ -426,7 +488,7 @@ def cmd_brief(args, svc: Service) -> int:
         svc.provider = HostProvider(model=args.ai_model or "host-chat")
     answer = json.loads(Path(args.brief_requirements).read_text(encoding="utf-8")) if args.brief_requirements else None
     try:
-        rec = svc.extract_brief(args.text, _kv(args.set), args.profile, answer=answer, ai_model=args.ai_model or "host-chat")
+        rec = svc.extract_brief(args.text, _kv(args.set), args.profile, answer=answer, ai_model=args.ai_model or "host-chat", blank=getattr(args, "blank", False))
     except ValueError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
@@ -1334,8 +1396,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-silence", action="store_true", help="do not move cut edges onto measured silence")
     p.add_argument("-o", "--output", help="where to write the transcript-edit file (default <workspace>/transcript_edits/<stem>.transcript-edit.json)")
     p.set_defaults(fn=cmd_transcript_edit)
-    p = sub.add_parser("plan", help="analyze, decide and write a Project IR")
-    p.add_argument("inputs", nargs="+"); p.add_argument("--profile", default="generic"); p.add_argument("--request", help="free-text request (only unambiguous phrases are used)")
+    p = sub.add_parser("plan", help="analyze, decide and write a Project IR (with no input file: a production with no source media, ADR-151)")
+    p.add_argument("inputs", nargs="*", help="media files; none = a text-only PV / opening / loop made from --copy and the request's motion slots")
+    p.add_argument("--copy", metavar="FILE", help="no input file: the text on screen, a .txt (one card per line, a tab adds a subtitle) or a .csv (title[,subtitle]) (ADR-151)")
+    p.add_argument("--music", metavar="FILE", help="no input file: music under the clip (at least as long as it; not with loop) (ADR-151)")
+    p.add_argument("--profile", default="generic"); p.add_argument("--request", help="free-text request (only unambiguous phrases are used); with no input file it is the brief of motion slots (ADR-150)")
     p.add_argument("--set", action="append", metavar="KEY=VALUE", help="explicit USER requirement, e.g. audio.loudness.target_lufs=-16 or edit.trim_leading_silence=true")
     p.add_argument("--name"); p.add_argument("-o", "--output", help="where to write project.json (default: <workspace>/plans/<name>.project.json)")
     p.add_argument("--allow-source-dir", action="store_true", help="write project.json next to the source (default keeps source directories untouched)")
@@ -1376,6 +1441,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(fn=cmd_follow)
     p = sub.add_parser("brief", help="read a brief into --set keys (no media analysed): what plan --brief would apply (ADR-061)")
     p.add_argument("text"); p.add_argument("--profile", default="generic")
+    p.add_argument("--blank", action="store_true", help="the brief of a production with no source media: the motion slots (style, duration, bpm, aspect, loop, alpha); what it leaves open comes back as questions (ADR-150)")
     p.add_argument("--set", action="append", metavar="KEY=VALUE", help="explicit requirements: they win over the brief")
     p.add_argument("--ai-brief", action="store_true", help="output the brief for the chat model this runs in (host provider)")
     p.add_argument("--brief-requirements", metavar="FILE", help="the chat model's JSON answer to the brief")

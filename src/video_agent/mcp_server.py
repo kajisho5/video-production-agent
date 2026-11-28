@@ -65,8 +65,10 @@ TOOLS: List[Dict[str, Any]] = [
         "Analyze media files and write a production plan (Project IR). With ai_brief (default true) the result also has "
         "`ai_brief`: read it, decide recommendations from the cited facts only, then call `revise` with them. "
         "Show the user the decisions; nothing is rendered here."),
-     "inputSchema": {"type": "object", "required": ["inputs"], "properties": {
-         "inputs": {"type": "array", "items": _STR, "description": "local media file paths (or URLs)"},
+     "inputSchema": {"type": "object", "properties": {
+         "inputs": {"type": "array", "items": _STR, "description": "local media file paths (or URLs). Leave out (with `copy`) for a production with no source media: a text-only PV / opening / loop (ADR-151)"},
+         "copy": {"type": "string", "description": "no inputs: the text on screen, a .txt (one card per line, a tab adds a subtitle) or a .csv (title[,subtitle]); the request / brief names motion.style, motion.duration, motion.bpm, aspect, loop, alpha. What is missing comes back as `questions` (status needs_answers), never a guess"},
+         "music": {"type": "string", "description": "no inputs: music under the clip (at least as long as it; not with loop)"},
          "profile": {"type": "string", "description": "delivery profile, e.g. youtube, broadcast, generic (default generic)"},
          "request": {"type": "string", "description": "the user's request in their own words"},
          "set": {"type": "object", "description": "explicit user requirements, e.g. {\"audio.loudness.target_lufs\": -16}"},
@@ -87,6 +89,7 @@ TOOLS: List[Dict[str, Any]] = [
         "invalid values are refused with the reason. Without an answer the rule-based reading is shown."),
      "inputSchema": {"type": "object", "required": ["text"], "properties": {
          "text": {"type": "string", "description": "the brief"}, "set": {"type": "object", "description": "explicit requirements (they win)"},
+         "blank": {"type": "boolean", "description": "the brief of a production with no source media: the motion slots (style, duration, bpm, aspect, loop, alpha); what it leaves open comes back in `questions` (ADR-150)"},
          "brief_requirements": {"type": ["object", "array"], "description": "your answer to host_request"},
          "ai_model": {"type": "string", "description": "name of the chat model that answered"}}}},
     {"name": "revise", "description": (
@@ -275,9 +278,12 @@ def tool_argv(name: str, a: Dict[str, Any], tmpdir: str) -> List[str]:
         inputs = a.get("inputs")
         if isinstance(inputs, str):
             inputs = [inputs]
-        if not inputs:
-            raise ValueError("plan: 'inputs' is required")
-        options = [*opt("--profile", "profile"), *opt("--request", "request"), *opt("--name", "name"), *opt("--language", "language"), *_sets(a.get("set"))]
+        if not inputs and not (a.get("copy") and a.get("name") and (a.get("request") or a.get("brief"))):
+            raise ValueError("plan: 'inputs' is required (or, for a production with no source media, 'copy', a 'name' and a 'request' or 'brief' naming the slots)")
+        if inputs and (a.get("copy") or a.get("music")):
+            raise ValueError("plan: 'copy' / 'music' are for a plan with no inputs")
+        options = [*opt("--profile", "profile"), *opt("--request", "request"), *opt("--name", "name"), *opt("--language", "language"), *_sets(a.get("set")),
+                   *opt("--copy", "copy"), *opt("--music", "music")]
         options += [f"--kind={k}" for k in a.get("kinds") or []]
         if a.get("ai_brief", True):
             options += ["--ai-brief", *opt("--ai-model", "ai_model")]
@@ -285,9 +291,9 @@ def tool_argv(name: str, a: Dict[str, Any], tmpdir: str) -> List[str]:
                     *opt("--entity-project", "entity_project"), *(["--no-entities"] if a.get("no_entities") else [])]
         if a.get("brief_requirements") is not None and not any(o.startswith("--ai-model=") for o in options):
             options += opt("--ai-model", "ai_model")
-        return cmd("plan", options, [str(i) for i in inputs])
+        return cmd("plan", options, [str(i) for i in inputs or []])
     if name == "brief":
-        options = [*_sets(a.get("set")), *_brief_file(a, tmpdir)]
+        options = [*_sets(a.get("set")), *_brief_file(a, tmpdir), *(["--blank"] if a.get("blank") else [])]
         options += opt("--ai-model", "ai_model") if a.get("brief_requirements") is not None else ["--ai-brief"]
         return cmd("brief", options, [need("text")])
     if name == "revise":

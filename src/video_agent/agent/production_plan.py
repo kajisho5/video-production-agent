@@ -84,7 +84,9 @@ STEP_PARAMETERS = {"silence_cleanup": ("asset", "keep", "removed", "accurate"),
                    # ADR-093: the Remotion composition (the user's files by name only)
                    # ADR-095: the document artifacts-skill verifies (by name; the path is in qa.documents)
                    "document_verify": ("document", "name", "preset"),
-                   "measured_motion": ("asset", "comp", "project", "captions", "options", "font_file", "beats", "conform", "fast"),
+                   # ADR-152: with no source media the same skill draws the copy from nothing (`blank`: the length, the frame size, the style, the cue count)
+                   "measured_motion": ("asset", "comp", "project", "captions", "options", "font_file", "beats", "conform", "fast", "engine", "duration", "aspect", "width", "height", "size",
+                                       "style", "codec", "loop", "alpha", "cards", "music", "music_seconds", "expected"),
                    # ADR-114: the motion.layer clip hyperframes-skill renders (template + values, or the user's scene request by name; segments; ProRes)
                    "html_scene_layer": ("asset", "codec", "template", "values", "font", "request", "segments", "workers"),
                    "bgm_library": ("asset", "library", "tags", "mood", "file", "crossfade", "duration"), "bgm_generate": ("asset", "prompt", "tags", "seed", "duration"),
@@ -92,7 +94,9 @@ STEP_PARAMETERS = {"silence_cleanup": ("asset", "keep", "removed", "accurate"),
                    # dubbing-skill DUB (ADR-085): the subject, the user's files (translated / source cues, reference voice + its consent record) and the typed options
                    "speech_dub": ("asset", "lang", "cues", "source_cues", "engine", "voice", "reference", "consent", "on_unfit", "pronunciation", "duck", "voice_gain", "max_overrun"),
                    # handed-off jobs with a pinned Skill contract (ADR-080): the job.<skill>.<name> parameters, named for the handoff (never run here)
-                   "render_3d": ("model", "preset", "transparent"), "html_scene_render": ("scene", "codec"),
+                   "render_3d": ("model", "preset", "transparent"),
+                   # ADR-151 (replacing ADR-080's handoff parameters scene / codec): the clip made from nothing by hyperframes-skill (the copy itself is in execution.blank)
+                   "html_scene_render": ("engine", "duration", "aspect", "width", "height", "size", "style", "template", "codec", "bpm", "loop", "alpha", "cards", "music", "music_seconds", "kit", "font", "font_file", "project", "comp", "beats", "expected"),
                    # publish-skill (ADR-087): the subject, its delivery target, the platform and the metadata the user approved
                    # ADR-137: chapters written into a target's exported file (the chapters themselves are in delivery.chapters)
                    "container_chapters": ("asset", "target", "chapters"),

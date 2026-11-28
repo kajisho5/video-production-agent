@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from ..agent.chunks import check_record as check_chunked_render   # ADR-135
@@ -22,6 +23,7 @@ from ..agent.timeline import TIMELINE_FORMATS, TIMELINE_SKILL, TIMELINE_SUBJECT
 from ..agent.image_prepare import prepare_chain, prepare_problems
 from ..agent.documents import SKILL as DOCUMENT_SKILL, document_problems
 from ..agent.qc_checks import check_problems as qc_check_problems
+from ..agent import blank as blank_task
 from ..agent.html_layer import SKILL as HTML_LAYER_SKILL, SUBJECT as HTML_LAYER_SUBJECT, html_layer_problems, layer_id as html_layer_id
 from ..agent.remotion import SKILL as REMOTION_SKILL, SUBJECT as REMOTION_SUBJECT, remotion_problems
 from ..agent.microphones import AUTOMIX_SKILL, EXTRACT_SKILL as MIC_EXTRACT_SKILL, TRACKS_SKILL, automix_problems
@@ -1177,6 +1179,30 @@ def _check_delivery_names(d: Dict[str, Any], caps: Optional[Dict[str, Any]], rep
         rep.warnings.append(f"delivery {' / '.join(sorted(unchecked))} names not checked: {why}")
 
 
+def check_blank(d: Dict[str, Any]) -> List[str]:
+    """ADR-151 / ADR-152: a plan with no source media is one step that makes the clip, with the spec the compiler-less executor runs: the engine's skill, the
+    length / size / codec the probe will check, the copy, and the user's files inside the allowed roots."""
+    if (d.get("project") or {}).get("kind") != blank_task.PROJECT_KIND:
+        return []
+    errs: List[str] = []
+    spec = (d.get("execution") or {}).get("blank")
+    if not isinstance(spec, dict):
+        return [f"{blank_task.SUBJECT}: execution.blank is missing"]
+    errs += blank_task.problems(spec)
+    steps = (d.get("plan") or {}).get("steps") or []
+    want = blank_task.HYPERFRAMES_SKILL if spec.get("engine") == "hyperframes" else blank_task.REMOTION_SKILL
+    if len(steps) != 1 or steps[0].get("id") != blank_task.STEP_ID or steps[0].get("skill") != want:
+        errs.append(f"{blank_task.SUBJECT}: the plan is the one step {blank_task.STEP_ID} of skill {want}")
+    allowed = (d.get("execution") or {}).get("allowed_inputs") or []
+    for key in ("music", "kit", "font", "font_file", "project"):
+        f = spec.get(key)
+        if f and not any(_under(str(f), r) for r in allowed):
+            errs.append(f"{blank_task.SUBJECT}: {key} {os.path.basename(str(f))} is outside the allowed input roots")
+    if (d.get("video") or {}).get("operations") or (d.get("audio") or {}).get("operations"):
+        errs.append(f"{blank_task.SUBJECT}: a plan with no source media has no video / audio operations")
+    return errs
+
+
 def validate_ir(ir: ProjectIR, caps: Optional[Dict[str, Any]] = None, check_paths: bool = True, registry=None, supports=None) -> ValidationReport:
     """registry: SkillRegistry (plan steps must cite implemented skills and their declared tools); supports: callable(tool) -> bool
     from the tool router (the named tool must be executable here). Both optional so pure schema checks stay cheap."""
@@ -1220,6 +1246,7 @@ def validate_ir(ir: ProjectIR, caps: Optional[Dict[str, Any]] = None, check_path
     rep.errors += check_shorts(d)   # ADR-138
     rep.errors += check_plan_dependencies(d)
     rep.errors += check_automix(d)   # ADR-134
+    rep.errors += check_blank(d)   # ADR-151
     for op in timelines:
         for did in op.get("decision_ids") or []:
             if did not in ids:

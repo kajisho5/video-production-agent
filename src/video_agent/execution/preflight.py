@@ -418,3 +418,31 @@ def run_offload(doc: Dict[str, Any], step: Dict[str, Any], plan_obs: Dict[str, A
         elif free < total * ESTIMATE_MARGIN:
             rep.add("DISK_SPACE_LOW", ERROR, f"destination {dest}: {_bytes_h(free)} free, the card holds {_bytes_h(total)} (x{ESTIMATE_MARGIN:g}: {_bytes_h(total * ESTIMATE_MARGIN)})", field)
     return rep.to_dict()
+
+
+def run_blank(doc: Dict[str, Any], spec: Dict[str, Any], tooling: List[Dict[str, Any]], free_fn: Callable[[str], Optional[int]] = disk_free) -> Dict[str, Any]:
+    """ADR-151 / ADR-152's production with no source media: the files it names are there (copy is in the plan; music, kit, font, the Remotion project), the
+    workspace is writable and has room for the frames the renderer writes (hyperframes-skill captures every frame as an image in the temporary folder)."""
+    rep = Report()
+    for p in tooling:
+        rep.add(p["code"], p["severity"], p["message"], p["field"])
+    for key, label in (("music", "the music"), ("kit", "the brand kit"), ("font", "the font"), ("font_file", "the font"), ("project", "the Remotion project")):
+        val = spec.get(key)
+        if val and not (os.path.isdir(val) if key == "project" else os.path.isfile(val)):
+            vol = missing_volume(str(val))
+            rep.add("INPUT_VOLUME_MISSING" if vol else "INPUT_MISSING", ERROR, f"{label} {val} " + (f"is on {vol}, which is not mounted" if vol else "is not there"), f"execution.blank.{key}")
+    ws = str((doc.get("execution") or {}).get("workspace") or "")
+    base = nearest_existing(ws)
+    frames = int(round(float(spec.get("duration") or 0) * 30))
+    need = int(frames * int(spec.get("width") or 0) * int(spec.get("height") or 0)) if spec.get("engine") == "hyperframes" else int(float(spec.get("duration") or 0) * 5_000_000)
+    rep.estimates.update({"output_bytes": need, "margin": ESTIMATE_MARGIN, "required_bytes": int(need * ESTIMATE_MARGIN), "frames": frames})
+    why = probe_writable(base)
+    if why is not None:
+        rep.add("OUTPUT_DIR_UNWRITABLE", ERROR, f"the workspace {base} is not writable ({why})", "execution.workspace")
+    free = free_fn(base)
+    rep.estimates.update({"free_bytes": free, "volume": base})
+    if free is None:
+        rep.add("DISK_SPACE_UNKNOWN", WARNING, f"the free space on {base} could not be read", "execution.workspace")
+    elif free < need * ESTIMATE_MARGIN:
+        rep.add("DISK_SPACE_LOW", ERROR, f"{_bytes_h(free)} free on {base}; about {_bytes_h(need)} is needed (x{ESTIMATE_MARGIN:g}: {_bytes_h(need * ESTIMATE_MARGIN)})", "execution.workspace")
+    return rep.to_dict()

@@ -178,6 +178,13 @@ def default_plan_path(workspace: str, inputs: List[str], profile: str = "generic
     return str(Path(workspace) / "plans" / f"{Path(inputs[0]).stem}.{profile}.project.json")
 
 
+def default_blank_plan_path(workspace: str, name: str) -> str:
+    """Where `plan` with no input file (a production with no source media, ADR-151) writes the IR: `<workspace>/plans/<name>.blank.project.json`, the name
+    cut to a file name (no separators, no control characters). The MCP server reads the same path to see whether a plan call would overwrite one."""
+    safe = "".join("_" if (c in '/\\:*?"<>|' or ord(c) < 32) else c for c in str(name)).strip(" .") or "blank"
+    return str(Path(workspace) / "plans" / f"{safe}.blank.project.json")
+
+
 def load_ir(path: str) -> ProjectIR:
     doc = json.loads(Path(path).read_text(encoding="utf-8"))
     return ProjectIR(migrate(doc))

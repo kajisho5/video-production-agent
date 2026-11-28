@@ -64,6 +64,10 @@ MOVED_JOBS = {"media_ingest": "the card offload is implemented (skill media_offl
              # ADR-091: slide-sync-skill's adapter (slide-sync-skill roadmap step 6)
              "slide_sync": "the slide timeline is implemented (analysis kind slide_timeline, ADR-091): ask for --set slides.detect=true (+ slides.deck=<pdf|pptx|key|odp> "
                            "for the page on screen in each slide); without slide-sync-skill the plan hands it off"}
+MOVED_JOBS["html_scene_render"] = ("a clip from nothing is implemented (skill html_scene_render, ADR-151 / ADR-153): plan with no input file, ask for it in a brief "
+                                   "(--request \"ネオンで、120BPM、15秒、縦型\") and give the text with --copy <lines.txt | rows.csv> (+ --set motion.style / motion.duration / "
+                                   "motion.bpm / aspect / loop / alpha / brand.kit / font); the plan asks you to confirm, and render makes the clip and probes it. "
+                                   "A scene folder of your own is rendered with hyperframes-skill directly (the agent has nowhere to put a file next to footage)")
 _ON = (True, "true", "yes", "on", "1")
 _OFF = (False, None, "false", "no", "off", "0", "none")
 

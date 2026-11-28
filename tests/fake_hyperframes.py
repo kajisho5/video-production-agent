@@ -78,6 +78,21 @@ def main(argv):
         emit({"status": "failed", "exit_code": exit_code, "error": {"kind": kind, "code": code, "message": f"fake {kind}", "retryable": False, "hint": "fake hint"},
               "dry_run": False, "verified": False, "commands": []})
         return exit_code
+    if tool == "template" and pos and pos[0].startswith("style-"):   # ADR-151: a style preset (0.15): 4 s, a pattern, a frame, a title and a subtitle, a beat lock
+        values = json.loads(Path(o["values"]).read_text(encoding="utf-8"))
+        size = {"landscape": (1920, 1080), "portrait": (1080, 1920), "square": (1080, 1080)}[values.get("aspect", "landscape")]
+        req = {"scene_version": 1, "id": pos[0], "width": size[0], "height": size[1], "duration": 4, "fps": 30, "background": values.get("background", "#07020f"), "lang": "en",
+               "beat": {"bpm": values.get("bpm", 120)},
+               "layers": [{"type": "pattern", "id": "stripes", "start": 0, "duration": 4, "speed": 0.5},
+                          {"type": "shape", "id": "frame", "start": 0, "duration": 4},
+                          {"type": "text", "id": "title", "start": 0.5, "duration": 3.5, "text": values.get("title", "T"), "transition_in": {"type": "words", "duration": 0.4, "stagger": 0.5}},
+                          {"type": "text", "id": "subtitle", "start": 2, "duration": 2, "text": values.get("subtitle", ""), "transition_in": {"type": "fade", "duration": 0.5}}]}
+        for k in ("kit", "font"):
+            if o.get(k):
+                req.setdefault("used", {})[k] = o[k]
+        Path(o["output"]).write_text(json.dumps(req), encoding="utf-8")
+        emit(done(o["output"], template=pos[0], values=values, request=req))
+        return 0
     if tool == "template":
         values = json.loads(Path(o["values"]).read_text(encoding="utf-8"))
         req = {"scene_version": 1, "id": pos[0], "width": 1920, "height": 1080, "duration": values.get("duration", 8), "fps": 30, "background": "transparent",
@@ -91,7 +106,15 @@ def main(argv):
         d.mkdir(parents=True, exist_ok=False)
         (d / "index.html").write_text("<html></html>", encoding="utf-8")
         (d / "request.json").write_text(json.dumps(req), encoding="utf-8")
-        emit(done(str(d), html=str(d / "index.html"), segments=segments_of(req), commands=[{"program": "node", "argv": ["node", "hyperframes", "lint", str(d)], "exit_code": 0}]))
+        extra = {}
+        if req.get("beat"):   # 0.14: the beat lock reports where every start went
+            extra["beat_lock"] = {"source": "bpm", "bpm": req["beat"].get("bpm"), "division": 1, "interval": 60 / float(req["beat"]["bpm"]), "snap": "starts_and_staggers", "beats": 30,
+                                  "layers": [{"layer": l["id"], "given": l["start"], "snapped": l["start"], "beat_index": 0, "beat": l["start"], "frame_error": 0} for l in req["layers"]]}
+        if MODE == "scenefail":
+            emit({"status": "failed", "exit_code": 1, "error": {"kind": "input", "code": "INPUT_INVALID", "message": "invalid scene request: layers[2] (\"title\") starts inside the loop segment"},
+                  "dry_run": False, "verified": False, "commands": []})
+            return 1
+        emit(done(str(d), html=str(d / "index.html"), segments=segments_of(req), commands=[{"program": "node", "argv": ["node", "hyperframes", "lint", str(d)], "exit_code": 0}], **extra))
         return 0
     if tool == "render":
         req = json.loads((Path(pos[0]) / "request.json").read_text(encoding="utf-8"))
@@ -99,7 +122,13 @@ def main(argv):
         if out.exists() and not o.get("overwrite"):
             emit({"status": "failed", "exit_code": 1, "error": {"kind": "input", "code": "INPUT_INVALID", "message": "output exists"}, "verified": False})
             return 1
-        out.write_bytes(b"fake prores 4444\n")
+        audio = any(l.get("type") == "audio" for l in req.get("layers") or [])
+        codec = o.get("codec")
+        if req.get("scene_version") == 1 and str(req.get("id", "")).startswith("style-"):   # ADR-151: a self-describing fake file the fake media engine probes
+            out.write_bytes(json.dumps({"fake": True, "duration": req["duration"], "width": req["width"], "height": req["height"], "codec": codec,
+                                        "pix_fmt": "yuva444p12le" if codec == "prores" else "yuv420p", "audio": audio}).encode())
+        else:
+            out.write_bytes(b"fake prores 4444\n")
         segs = segments_of(req) if o.get("segments") else None
         if segs:
             for s in segs:
@@ -108,12 +137,14 @@ def main(argv):
                 s.update(output=str(p), verified=True, verification=[], probe={})
             if MODE == "shortseg":
                 segs[1]["duration"] = float(segs[1]["duration"]) - 1.0
-        expected = {"width": 1920, "height": 1080, "duration": req["duration"], "fps": 30, "frames": int(round(float(req["duration"]) * 30)), "codec": o.get("codec")}
+        expected = {"width": req.get("width", 1920), "height": req.get("height", 1080), "duration": req["duration"], "fps": 30, "frames": int(round(float(req["duration"]) * 30)), "codec": o.get("codec")}
+        if audio:
+            expected["audio"] = True
         if tuple(int(x) for x in json.loads(Path(PINNED).read_text(encoding="utf-8"))["version"].split(".")[:2]) >= (0, 11):
             expected["frame_rate"] = "30"   # 0.11.0: every expected names the exact rate
         doc = done(str(out) if MODE != "elsewhere" else str(out.with_name("other.mov")),
                    expected=expected,
-                   alpha={"mode": "none" if MODE == "noalpha" else "straight", "channel": MODE != "noalpha"},
+                   alpha={"mode": "none" if MODE == "noalpha" or codec in ("h264",) else "straight", "channel": MODE != "noalpha" and codec not in ("h264",)},
                    hyperframes={"version": "0.8.61", "chromium": {"path": "/fake/chrome", "source": "fake"}},
                    ffmpeg_skill={"status": "PASSED", "tool": "ffmpeg-skill/probe"},
                    commands=[{"program": "node", "argv": ["node", "--require", "argv-recorder.cjs", "hyperframes", "render", pos[0]], "exit_code": 0},
