@@ -50,6 +50,7 @@ from .editing import TRANSCRIPT_EDIT_OP
 from .transcript_edit import decide_transcript_edit
 from .word_cut import AI_INTENT as WORD_CUT_AI_INTENT, SUBJECT as WORD_CUT_SUBJECT, decide_word_cut
 from .chapters import AI_INTENT as CHAPTERS_AI_INTENT, decide_chapters
+from .cut_review import decide_cut_nudges
 from .shorts import AI_INTENT as SHORTS_AI_INTENT, decide_shorts
 
 # production-skill intent → decision subjects that would already execute it (measured path)
@@ -823,6 +824,8 @@ def decide(reqs: List[Requirement], intent: Intent, analysis: AnalysisResult, in
     decide_publish(eng, m, decs, subjects, target_list, approval_for, probe_ids_of, cap_block)
     # ---- word-index plans (ADR-109): `edit.word_cut` + the AI's word ranges → the derived cut on the source (CONFIRM), or the refusal recorded
     decide_word_cut(eng, m, analysis, inferences, approval_for, AI_KIND_PREFIX)
+    # ---- the cut points the self-review moved (ADR-144): one CONFIRM decision each, with the measurement that confirms the fault
+    decide_cut_nudges(eng, m, analysis, approval_for)
     # ---- chapters from the transcript (ADR-137): `delivery.chapters` + the AI's segment numbers → container chapters (CONFIRM), or why not
     decide_chapters(eng, m, analysis, inferences, approval_for, AI_KIND_PREFIX, cap_block)
     # ---- a set of vertical clips (ADR-138): `shorts.count` + the AI's segment ranges → one `shorts.clip` decision per clip (CONFIRM), or why not

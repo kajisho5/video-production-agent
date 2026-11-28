@@ -48,7 +48,7 @@ TOOL_CLASSES: Dict[str, str] = {
     "doctor": READ, "skills": READ, "brief": READ, "corrections": READ, "validate": READ, "explain": READ, "diff": READ,
     "check": READ, "artifacts": READ, "preflight": READ, "status": READ,   # ADR-140: a job's progress and error class
     "plan": WRITE, "revise": WRITE, "approve": WRITE, "reject": WRITE, "preferences": WRITE, "render": WRITE, "transcript_edit": WRITE,
-    "selects": WRITE, "edit_view": WRITE,   # ADR-143: writes the view and its images under the workspace (new files; a view of the same content has the same name)
+    "selects": WRITE, "edit_view": WRITE, "self_review": WRITE,   # ADR-143: edit_view writes the view and its images under the workspace (new files; a view of the same content has the same name); ADR-144: self_review renders and revises
     # ADR-128: the entity memory. list / suggest read; add / edit / import write the store (a new version of the agent's own file); export writes a
     # file when given one; remove deletes an entity (always previewed and confirmed); import with replace can delete many
     "entities_list": READ, "entities_suggest": READ, "entities_add": WRITE, "entities_edit": WRITE, "entities_import": WRITE, "entities_export": READ,
@@ -56,7 +56,7 @@ TOOL_CLASSES: Dict[str, str] = {
     # ADR-129: smart rename. preview reads (ingest rename plan writes nothing); apply and undo rename files: always previewed and confirmed
     "rename_preview": READ, "rename_apply": DESTRUCTIVE, "rename_undo": DESTRUCTIVE,
 }
-ESCALATES: Dict[str, Tuple[str, ...]] = {"plan": (DESTRUCTIVE, PUBLISH), "revise": (PUBLISH,), "render": (PUBLISH,), "transcript_edit": (DESTRUCTIVE,), "selects": (DESTRUCTIVE,), "edit_view": (DESTRUCTIVE,),
+ESCALATES: Dict[str, Tuple[str, ...]] = {"plan": (DESTRUCTIVE, PUBLISH), "revise": (PUBLISH,), "render": (PUBLISH,), "transcript_edit": (DESTRUCTIVE,), "selects": (DESTRUCTIVE,), "edit_view": (DESTRUCTIVE,), "self_review": (PUBLISH,),
                                           "entities_import": (DESTRUCTIVE,), "entities_export": (WRITE, DESTRUCTIVE)}
 
 
@@ -243,6 +243,11 @@ def classify(name: str, args: Mapping[str, Any], perms: Permissions, workspace: 
             spend("revise without ai_recommendations asks the configured AI provider")
             if call.spends and project and os.path.isfile(str(project)):   # bind the token to the plan the spend is about
                 call.preview.append({"action": "project_state", **_file_facts(str(project))})
+    elif name == "self_review":   # ADR-144: it renders, so it writes the project (and may copy a card offload like render does: not here, an offload plan is refused)
+        if project:
+            call.writes.append(str(project))
+        if args.get("ai_recommendations") is None:
+            spend("self_review without ai_recommendations asks the configured AI provider")
     elif name in ("approve", "reject"):
         if project:
             call.writes.append(str(project))

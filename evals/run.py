@@ -266,6 +266,38 @@ def _view_case(case: dict) -> dict:
     return {"case": case["name"], "ok": not failures, "failures": failures}
 
 
+def _review_case(case: dict) -> dict:
+    """ADR-144: self-review at the cuts of a render. A fake brain judges each cut from the measured facts; the agent moves the points it can (a CONFIRM decision each, a person
+    approves it here by `approve all`), renders again, and stops after at most three rounds with what stays rejected listed. Fake engine, fake Skills, nothing decoded."""
+    from test_cut_review import Scenario, _Brain
+    rv = case["review"]
+    exp, failures = case["expect"], []
+    sc = Scenario(rv["trim"], _Brain(**(rv.get("brain") or {})), shots=rv.get("shots", True))
+    out = sc.review()
+    for _ in range(8):
+        if out["status"] != "WAITING_FOR_APPROVAL":
+            break
+        sc.approve_all()
+        out = sc.review()
+    ir = sc.ir()
+    got = {"status": out["status"], "rounds": out["rounds"], "looks": out["looks"], "plan_version": ir.version,
+           "nudges_to": [[d["params"]["nudge"]["to"] for d in sc.nudges(ir) if d["status"] != "REJECTED" and d["type"] == "TRANSFORM"]],
+           "still_rejected": sorted({b["fault"] for b in out["still_rejected"]}), "trim_keep": sc.trim_keep(ir)}
+    for k, v in exp.items():
+        if k == "reason_contains":
+            if v not in out["reason"]:
+                failures.append(f"reason {out['reason']!r} lacks {v!r}")
+        elif k == "nudges_to":
+            if got[k][0] != v:
+                failures.append(f"nudges_to {got[k][0]} != {v}")
+        elif got.get(k) != v:
+            failures.append(f"{k} {got.get(k)!r} != {v!r}")
+    errs = sc.svc.validate(ir).errors
+    if errs:
+        failures.append(f"IR invalid: {errs}")
+    return {"case": case["name"], "ok": not failures, "failures": failures}
+
+
 def _offload_case(case: dict) -> dict:
     """ADR-066: a card folder → an offload plan that copies nothing and waits for a CONFIRM, then (approved) ingest-skill's copy to the
     named destinations through the fake `ingest` process, and the copy's inventory as new assets with OBSERVED observations; or, when
@@ -455,6 +487,8 @@ def run_case(case: dict) -> dict:
         return _offload_case(case)
     if case.get("view") is not None:   # ADR-143: the edit view of a long talk
         return _view_case(case)
+    if case.get("review") is not None:   # ADR-144: self-review at the cuts of a render
+        return _review_case(case)
     if case.get("faces") is not None:   # ADR-090: face tracks through the fake detection-skill, blurred after approval
         return _faces_case(case)
     if case.get("speakers") is not None:   # ADR-086: speaker turns through the fake diarization-skill

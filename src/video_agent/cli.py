@@ -617,6 +617,29 @@ def cmd_reject(args, svc: Service) -> int:
     return 0
 
 
+def cmd_review(args, svc: Service) -> int:
+    """ADR-144: look at every cut of the render, let the brain judge them, move the cuts it rejects (a confirmed plan revision each round, at most three)."""
+    ir = load_ir(args.project)
+    try:
+        recs = None
+        if args.ai_recommendations:   # the chat model's answer to the brief a WAITING_FOR_AI call returned
+            from .providers.host import load_recommendations
+            recs = load_recommendations(json.loads(Path(args.ai_recommendations).read_text(encoding="utf-8")))
+        out = svc.self_review(ir, args.project, rounds=args.rounds, level_limit=args.level_limit, ai_recommendations=recs, ai_model=args.ai_model or "host-chat", who=args.by,
+                              images=not args.no_images)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        _print(out, True)
+    else:
+        print("\n".join(out["lines"]))
+        print(out["reason"])
+        if out["status"] == "WAITING_FOR_APPROVAL":
+            print(f"approve: video-agent approve {args.project} --decision all, then run review again")
+    return {"CLEAN": 0, "NOT_REVIEWABLE": 0, "STOPPED": 6, "WAITING_FOR_APPROVAL": 5, "WAITING_FOR_AI": 5, "NOT_JUDGED": 6}.get(out["status"], 2)
+
+
 def cmd_revise(args, svc: Service) -> int:
     ir = load_ir(args.project)
     try:
@@ -1418,6 +1441,12 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("reject", help="reject decisions with a reason; the plan must then be revised")
     p.add_argument("project"); p.add_argument("--decision", required=True, help="comma separated decision ids, or 'all'"); p.add_argument("--reason", required=True); p.add_argument("--by")
     p.set_defaults(fn=cmd_reject)
+    p = sub.add_parser("review", help="self-review at the cuts of the render: look at each, let the brain judge, move the rejected cut points through a confirmed revision (at most 3 rounds, ADR-144)")
+    p.add_argument("project"); p.add_argument("--rounds", type=int, help="at most 3 (default 3); fixed when the review starts")
+    p.add_argument("--level-limit", type=float, dest="level_limit", help="dB of level difference either side of a cut qc-skill allows (default 6.0; fixed when the review starts)")
+    p.add_argument("--ai-recommendations", metavar="FILE", help="the chat model's answer to the brief a WAITING_FOR_AI call returned (JSON, one cut_review recommendation per boundary)")
+    p.add_argument("--ai-model"); p.add_argument("--by"); p.add_argument("--no-images", action="store_true", help="do not take the frames either side of each cut")
+    p.set_defaults(fn=cmd_review)
     p = sub.add_parser("revise", help="produce the next plan version from rejections and feedback (previous version is preserved)")
     p.add_argument("project"); p.add_argument("--feedback", help="free-text feedback (only unambiguous phrases are interpreted)")
     p.add_argument("--set", action="append", metavar="KEY=VALUE", help="structured feedback, e.g. audio.loudness.target_lufs=-16"); p.add_argument("--by")

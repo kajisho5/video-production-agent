@@ -139,6 +139,18 @@ TOOLS: List[Dict[str, Any]] = [
      "inputSchema": {"type": "object", "required": ["folder"], "properties": {"folder": _STR, "undo": {"type": "string", "description": "an ingest-rename/<time>.json file"}}}},
     {"name": "corrections", "description": "Corrections per minute of a project per plan version, vs. the previous version and the channel's recent average. A report only.",
      "inputSchema": {"type": "object", "required": ["project"], "properties": {"project": _PROJECT}}},
+    {"name": "self_review", "description": (
+        "Self-review at the cuts of a render (render the project first, or let this call render it): every cut of the delivered file is measured (words either side, "
+        "the nearest shot boundary, frames either side, the level and the planned cut by qc-skill) and judged by the AI provider; the cut points it rejects and the agent "
+        "can fix are moved by a plan revision whose CONFIRM decisions a person approves, then the plan is rendered again. At most 3 rounds; what stays rejected is "
+        "listed with why. Returns a status: CLEAN, STOPPED, WAITING_FOR_APPROVAL (approve the listed decisions with `approve`, then call again), WAITING_FOR_AI (you "
+        "are the brain: answer the returned brief with one cut_review recommendation per boundary, params {boundary, verdict: ok | reject, fault: mid_word | "
+        "jump_in_framing | flash_frame | loudness_jump, reason}, read the frame files it names, never give seconds, and call again with `ai_recommendations`)."),
+     "inputSchema": {"type": "object", "required": ["project"], "properties": {
+         "project": _PROJECT, "rounds": {"type": "integer", "description": "at most 3 (default 3); fixed when the review starts"},
+         "level_limit": {"type": "number", "description": "dB of level difference either side of a cut (default 6.0)"},
+         "ai_recommendations": {"type": "array", "items": {"type": "object"}, "description": "your answer to the brief of a WAITING_FOR_AI call"},
+         "no_images": {"type": "boolean", "description": "do not take the frames either side of each cut"}}}},
     {"name": "edit_view", "description": (
         "Write the plan's edit view as an artifact: the compact text of the job (the transcript packed to about 12 KB with times, fillers marked and "
         "omitted runs shown as gaps; the shot list; speech regions; speaker turns) and the contact sheet and shot frames ffmpeg-skill look made for it. "
@@ -353,6 +365,14 @@ def tool_argv(name: str, a: Dict[str, Any], tmpdir: str) -> List[str]:
         return cmd("corrections", [], [need("project")])
     if name in ("validate", "diff"):
         return cmd(name, [], [need("project")])
+    if name == "self_review":   # ADR-144: renders, looks, asks the AI, revises
+        options = [*opt("--rounds", "rounds"), *opt("--level-limit", "level_limit"), *(["--no-images"] if a.get("no_images") else [])]
+        if a.get("ai_recommendations") is not None:
+            path = os.path.join(tmpdir, "ai_recommendations.json")
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(a["ai_recommendations"], f, ensure_ascii=False)
+            options += [f"--ai-recommendations={path}", *opt("--ai-model", "ai_model")]
+        return cmd("review", options, [need("project")])
     if name == "edit_view":   # ADR-143: writes the view and its images under the workspace; the plan is not changed
         return cmd("view", [*(["--no-images"] if a.get("images") == 0 else []), *opt("--max-bytes", "max_bytes"), *opt("--pause", "pause"),
                             *([f"--images={a['images']}"] if isinstance(a.get("images"), int) and a["images"] > 0 else []), *opt("--output", "output")], [need("project")])
