@@ -367,21 +367,23 @@ class Service:
         made: List[Dict[str, Any]] = []
         if images is None or images:
             router = self.adapter([])
+            explicit, default = self._providers((d["request"].get("args") or {}).get("requirements"))
+            look_tool = self.registry.resolve_tools(self.caps.resolve(), router.supports, explicit=explicit, default=default).get("visual_inspection")   # the registry's pick, never a literal
             for rec in view["assets"]:
                 asset = d["assets"].get(rec["asset"]) or {}
                 src = asset.get("path")
                 for img in rec.get("images") or []:
                     row: Dict[str, Any] = {"asset": rec["asset"], "id": img["id"], "kind": img["kind"]}
                     try:
-                        if not src or not router.supports("ffmpeg-skill/look"):
-                            raise ValueError("ffmpeg-skill look is not available here" if src else "the asset has no path")
+                        if not src or not look_tool:
+                            raise ValueError("no tool for visual_inspection (look) is available here" if src else "the asset has no path")
                         target = folder / f"{rec['asset']}_{img['id']}.png"
                         args: Dict[str, Any] = {"input": src, "output": str(target)}
                         if img["kind"] == "sheet":
                             args["tiles"] = img.get("tiles") or "4x3"
                         else:
                             args.update({"at": [f"{float(img['at']):g}"], "width": int(img.get("width") or edit_view_task.FRAME_WIDTH)})
-                        res = Executor(router, max_attempts=1, timeout=timeout).run([Operation(tool="ffmpeg-skill/look", args=args, inputs=[], outputs=[], kind="transform", id=f"op_view_{rec['asset']}_{img['id']}"[:60])], {})
+                        res = Executor(router, max_attempts=1, timeout=timeout).run([Operation(tool=look_tool, args=args, inputs=[], outputs=[], kind="transform", id=f"op_view_{rec['asset']}_{img['id']}"[:60])], {})
                         r = res.results[-1] if res.results else None
                         files = [x for x in ((r.data or {}).get("outputs") or [] if r is not None else []) if x and os.path.isfile(x)]
                         if r is None or not r.ok or not files:
@@ -390,7 +392,7 @@ class Service:
                     except (ValueError, ToolError, OSError) as e:
                         row["error"] = str(e)[:200]
                     made.append(row)
-        doc = {**view, "made": {"images": made, "ffmpeg_skill": str(self.adapter([]).version_of("ffmpeg-skill/look")) if made else None, "at": now_iso()}}
+        doc = {**view, "made": {"images": made, "look_tool": look_tool if made else None, "look_version": str(self.adapter([]).version_of(look_tool)) if made and look_tool else None, "at": now_iso()}}
         out.write_text(json.dumps(doc, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
         chk = store.integrity(str(out))
         art = Artifact(path=str(out), type="EDIT_VIEW", hash=chk["sha256"], size=chk["size"], source=sorted({r["asset"] for r in view["assets"]}), generation=1, tool="video-agent/edit_view",

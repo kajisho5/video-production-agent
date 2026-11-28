@@ -3,7 +3,7 @@
     analysis (transcript with word timings, the shot table or the engine's scenes, speech regions, speaker turns) → `edit_view@1`
       → a JSON document of at most `max_bytes` (default 12 KiB) with provenance (the observations it was built from, the rule, a hash)
       → the AI provider's request (`context.edit_view`; the observations it replaces keep their ids and kind but carry no data)
-      → `video-agent view` writes it as an Artifact beside the contact sheets ffmpeg-skill `look` made for it
+      → `video-agent view` writes it as an Artifact beside the contact sheets the engine's `look` made for it
 
 Vocabulary, rules and arithmetic over recorded observations only: no execution, no AI call, no media read. The same analysis and the same
 parameters give the same bytes (the view is derived again on a revision, never stored as a second truth).
@@ -29,7 +29,7 @@ parameters give the same bytes (the view is derived again on a revision, never s
   pauses between regions. Absent measurements are absent: the view says what it was built from (`provenance.observations`), it never invents.
 - **Images** (`images`): the files planned for the picture, at most `edit_view.images` (default 12): one overview contact sheet of the programme,
   then one frame at the middle of shots spread over the shot list (evenly spaced frames when no shots were measured). Planning is part of the
-  view (`file` null); `Service.edit_view` makes them with ffmpeg-skill `look` and records each file with its sha256. The text view is complete without
+  view (`file` null); `Service.edit_view` makes them with the engine's `look` (the registry's `visual_inspection` tool) and records each file with its sha256. The text view is complete without
   them. (`look` makes one sheet of the whole file or single frames at the times it is given, so a sheet "per shot" is a frame per shot here.)
 - **Provenance**: `id` = `view_` + the first 12 hex of the sha256 of the document without `id` and `bytes`; `bytes` = its size; `provenance`
   names the analysis, the observations (id, kind, fingerprint), the rule and the generator. A view whose recorded observations are not in
@@ -326,20 +326,20 @@ def speakers_doc(obs: Any) -> Optional[Dict[str, Any]]:
 
 
 def plan_images(spans: Sequence[Sequence[float]], duration: float, limit: int) -> List[Dict[str, Any]]:
-    """The files to make with ffmpeg-skill `look`, at most `limit`: one overview contact sheet of the whole programme, then one frame at the middle
+    """The files to make with the engine's `look`, at most `limit`: one overview contact sheet of the whole programme, then one frame at the middle
     of shots spread evenly over the shot list (or evenly spaced frames when no shots were measured). `file` is null until they are made."""
     if limit <= 0 or duration <= 0:
         return []
-    out: List[Dict[str, Any]] = [{"id": "sheet", "kind": "sheet", "tiles": "4x3", "tool": "ffmpeg-skill/look", "file": None}]
+    out: List[Dict[str, Any]] = [{"id": "sheet", "kind": "sheet", "tiles": "4x3", "file": None}]
     n = limit - 1
     if n <= 0:
         return out
     if spans:
         k = min(n, len(spans))
         idx = sorted({int(i * len(spans) / k) for i in range(k)})
-        out += [{"id": f"shot_{i + 1:03d}", "kind": "frame", "shot": i, "at": round((spans[i][0] + spans[i][1]) / 2.0, 2), "width": FRAME_WIDTH, "tool": "ffmpeg-skill/look", "file": None} for i in idx]
+        out += [{"id": f"shot_{i + 1:03d}", "kind": "frame", "shot": i, "at": round((spans[i][0] + spans[i][1]) / 2.0, 2), "width": FRAME_WIDTH, "file": None} for i in idx]
     else:
-        out += [{"id": f"frame_{i + 1:03d}", "kind": "frame", "shot": None, "at": round(duration * (i + 0.5) / n, 2), "width": FRAME_WIDTH, "tool": "ffmpeg-skill/look", "file": None} for i in range(n)]
+        out += [{"id": f"frame_{i + 1:03d}", "kind": "frame", "shot": None, "at": round(duration * (i + 0.5) / n, 2), "width": FRAME_WIDTH, "file": None} for i in range(n)]
     return out
 
 
