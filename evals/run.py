@@ -229,6 +229,53 @@ def _faces_case(case: dict) -> dict:
     return {"case": case["name"], "ok": not failures, "failures": failures}
 
 
+def _semantic_case(case: dict) -> dict:
+    """ADR-142: `edit.semantic_delete` → the AI's cuts (a fake provider names word ranges, a kind and the words it means) → one `words.cut` decision per cut
+    with its quote, the protected words measured by the agent and the approval policy applied; or a KEEP that says why a cut was refused. Nothing is decoded."""
+    import os
+    from pipeline_harness import clear_modes, fake_media, pipeline_service
+    from test_semantic_delete import ROWS, SEGMENTS, _Cuts
+    from video_agent.agent.semantic_delete import check_semantic_cuts
+    sc = case["semantic"]
+    clear_modes()
+    tmp = os.path.realpath(tempfile.mkdtemp())
+    exp, failures = case["expect"], []
+    svc = pipeline_service(tmp)
+    svc.provider = _Cuts(sc["cuts"])
+    media = fake_media(tmp, "talk.mp4", duration=14.0, segments=SEGMENTS, words=[list(r) for r in ROWS], silences=[[0.0, 0.4], [13.6, None]])
+    ir = svc.plan([media], case.get("profile", "youtube"), user_requirements=case.get("requirements") or {}, params={"language": "en"})
+    d = ir.doc
+    cuts = [x for x in d["decisions"] if x["subject"] == "words.cut" and x["type"] == "TRANSFORM"]
+    keeps = [x for x in d["decisions"] if x["subject"] == "words.cut" and x["type"] == "KEEP"]
+    got = [[c["params"]["semantic"]["kind"], c["approval"], c["status"], c["params"]["semantic"]["quote"]] for c in cuts]
+    if "cuts" in exp and got != exp["cuts"]:
+        failures.append(f"cuts {got} != {exp['cuts']}")
+    for want in exp.get("keeps_contain") or []:
+        if not any(want in k["reason"] for k in keeps):
+            failures.append(f"no refusal says {want!r}: {[k['reason'][:160] for k in keeps]}")
+    if "nothing_cut" in exp and bool(cuts) == exp["nothing_cut"]:
+        failures.append(f"cuts made {len(cuts)} although nothing_cut is {exp['nothing_cut']}")
+    for want in exp.get("evidence_has") or []:
+        if not all(any(e.startswith(want) for e in c["evidence"]) for c in cuts):
+            failures.append(f"a cut's evidence lacks {want}*")
+    for want in exp.get("protected") or []:
+        found = [p_ for x in cuts + keeps for p_ in (x["params"].get("semantic") or {}).get("protected") or x["params"].get("protected") or []]
+        if not any(p_["kind"] == want[0] and p_["text"] == want[1] for p_ in found):
+            failures.append(f"no protected span {want}: {found}")
+    if exp.get("removed") is not None:
+        trim = [r for s_ in d["plan"]["steps"] if s_["id"].startswith("step_trim_") for r in s_["params"].get("removed") or []]
+        for r in exp["removed"]:
+            if r not in trim:
+                failures.append(f"{r} is not removed by the trim: {trim}")
+    errs = svc.validate(ir).errors
+    if d["plan"]["status"] != "BLOCKED" and errs:
+        failures.append(f"IR invalid: {errs}")
+    failures += [f"semantic check: {e}" for e in check_semantic_cuts(d)]
+    if exp.get("plan_status") and d["plan"]["status"] != exp["plan_status"]:
+        failures.append(f"plan status {d['plan']['status']} != {exp['plan_status']}")
+    return {"case": case["name"], "ok": not failures, "failures": failures}
+
+
 def _offload_case(case: dict) -> dict:
     """ADR-066: a card folder → an offload plan that copies nothing and waits for a CONFIRM, then (approved) ingest-skill's copy to the
     named destinations through the fake `ingest` process, and the copy's inventory as new assets with OBSERVED observations; or, when
@@ -416,6 +463,8 @@ def run_case(case: dict) -> dict:
             return {"case": case["name"], "ok": not failures, "failures": failures}
     if case.get("offload") is not None:   # ADR-066: a card offload is its own plan (no media file input)
         return _offload_case(case)
+    if case.get("semantic") is not None:   # ADR-142: semantic deletion through a fake AI provider
+        return _semantic_case(case)
     if case.get("faces") is not None:   # ADR-090: face tracks through the fake detection-skill, blurred after approval
         return _faces_case(case)
     if case.get("speakers") is not None:   # ADR-086: speaker turns through the fake diarization-skill

@@ -1,0 +1,43 @@
+{
+ "name": "sd_repeated_sentence_proposed_with_evidence",
+ "profile": "youtube",
+ "requirements": {
+  "edit.semantic_delete": true
+ },
+ "semantic": {
+  "cuts": [
+   {
+    "words": [
+     17,
+     20
+    ],
+    "kind": "repeated",
+    "quote": "Sleep matters for health",
+    "repeat_of": [
+     13,
+     16
+    ]
+   }
+  ]
+ },
+ "expect": {
+  "cuts": [
+   [
+    "repeated",
+    "CONFIRM",
+    "PROPOSED",
+    "Sleep matters for health"
+   ]
+  ],
+  "evidence_has": [
+   "obs_"
+  ],
+  "removed": [
+   [
+    9.0,
+    11.9
+   ]
+  ],
+  "plan_status": "REVIEW"
+ }
+}
