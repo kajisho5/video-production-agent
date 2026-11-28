@@ -302,6 +302,18 @@ class Service:
         out.write_text(json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         return {"path": str(out), "document": doc}
 
+    def retakes(self, source: str, transcript: Optional[str] = None, profile: Optional[str] = None, min_confidence: Optional[float] = None,
+                silence: Optional[Dict[str, Any]] = None, static: bool = False, combine: Optional[Dict[str, Any]] = None, output: Optional[str] = None) -> Dict[str, Any]:
+        """ADR-160: retake candidates for one video, presented for the user's approval. Every candidate is computed by video-editing-skill `propose` (this
+        method is `propose` plus the wording of what the user is asked); nothing is computed here and nothing is cut. Returns the proposals file's path, the
+        document, one line per candidate (id, time, label, the quoted words, the Skill's reason and confidence) and the next step: plan with
+        --set edit.retakes=<file>, then approve (or reject) each `video.retake` decision."""
+        from .agent import retakes as retakes_task
+        res = self.propose(source, transcript=transcript, profile=profile, min_confidence=min_confidence, silence=silence, static=static, combine=combine, output=output)
+        return {**res, "lines": retakes_task.lines(res["document"]),
+                "next": f"show these lines to the user; then: plan {source} --set {retakes_task.KEY}={res['path']} and approve each {retakes_task.SUBJECT} decision the "
+                        f"user says yes to (reject the others, then revise); {retakes_task.ONLY_KEY}=p1,p3 puts only some to the user"}
+
     def selects(self, inputs: List[str], opts: Optional[Dict[str, Any]] = None, output: Optional[str] = None, timeout: Optional[float] = None) -> Dict[str, Any]:
         """ADR-124: batch selects. Each clip (a folder or a list, 1-50) is measured by media-analysis-skill (shots, picture, silence, speech) and
         qc-skill inspect (black / frozen frames); rule selects@1 keeps or rejects every shot with its reasons. Nothing is rendered: the selects
@@ -1099,10 +1111,10 @@ class Service:
                            mic_track_ok=self._mic_track_ok(router, tools) if mic_task.TRACKS_KEY in rm else None)
         dropped: List[Dict[str, Any]] = []
         if suppressed:
-            keys = {(s["subject"], s.get("asset_id")) for s in suppressed}
+            keys = {(s["subject"], s.get("asset_id"), s.get("candidate")) for s in suppressed}   # ADR-160: a retake candidate is rejected one by one
             keep = []
             for dcs in decisions:
-                if (dcs.subject, dcs.params.get("asset_id")) in keys:
+                if (dcs.subject, dcs.params.get("asset_id"), dcs.params.get("candidate")) in keys:
                     dropped.append({"subject": dcs.subject, "asset_id": dcs.params.get("asset_id"), "decision": dcs.decision})
                 else:
                     keep.append(dcs)
@@ -1394,7 +1406,7 @@ class Service:
         if editor_obs is not None:
             analysis.observations.append(editor_obs)
         rejected = [d for d in old["decisions"] if d["status"] == "REJECTED"]
-        suppressed = [{"subject": d["subject"], "asset_id": (d.get("params") or {}).get("asset_id")} for d in rejected]
+        suppressed = [{"subject": d["subject"], "asset_id": (d.get("params") or {}).get("asset_id"), "candidate": (d.get("params") or {}).get("candidate")} for d in rejected]
         request = Request(raw=raw, received_at=old["request"]["received_at"], channel=old["request"]["channel"],
                           args={**(old["request"].get("args") or {}), "requirements": prev_req, "revised_at": now_iso(), **({"brief": brief_record} if brief_record else {}),
                                 **({"entities": ent_rec} if ent_rec is not None else {})})
@@ -2721,7 +2733,7 @@ _FINISHING_REQUIREMENT_KEYS = _SWITCH_REQUIREMENT_KEYS | _POLICY_DEFAULT_KEYS | 
 # is a file path (overlay / joined still (ADR-070) / LUT / graphics image or clip / QC master: only the user names a file the agent may read) and (3) job.* and
 # provider.* (handoffs and tool choice stay explicit). Everything else `--set` takes, a brief may yield.
 _PATH_REQUIREMENT_KEYS = frozenset(set(_THUMBNAIL_PATH_KEYS) | {"edit.overlay", "edit.image_insert", "color.lut", "motion.image", "motion.video", "qc.reference_video",
-                                    "edit.concat.stinger", "edit.condense", "edit.transcript_edit", "edit.selects", "edit.ai_generated", "motion.layer", "motion.themes",
+                                    "edit.concat.stinger", "edit.condense", "edit.retakes", "edit.transcript_edit", "edit.selects", "edit.ai_generated", "motion.layer", "motion.themes",
                                     "subtitle.fonts_dir", "edit.takes.script"} | set(mic_task.PATH_KEYS) | {mic_task.PRESET_KEY})   # ADR-107: the fonts directory   # ADR-102: the layer clip, the theme files   # ADR-099: the stinger, the proposals file, the declared inputs
 BRIEF_REQUIREMENT_KEYS = frozenset((_SWITCH_REQUIREMENT_KEYS - _PATH_REQUIREMENT_KEYS) | {TIMELINE_KEY} | set(chapters_task.REQUIREMENT_KEYS))   # ADR-137: chapters
 

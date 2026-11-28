@@ -161,6 +161,29 @@ def cmd_propose(args, svc: Service) -> int:
     return 0
 
 
+def cmd_retakes(args, svc: Service) -> int:
+    """ADR-160: retake candidates, each with its quoted words, for the user's approval. video-editing-skill `propose` computes them; nothing is cut here.
+    After the user's yes: plan --set edit.retakes=<file>, then approve (or reject) each video.retake decision."""
+    from .agent import retakes as rt
+    silence = None
+    if args.silence or args.silence_threshold is not None or args.silence_min is not None:
+        silence = {k: v for k, v in (("threshold_db", args.silence_threshold), ("min_seconds", args.silence_min)) if v is not None}
+    combine = {"mode": args.combine} if args.combine else None
+    if not (args.transcript or silence is not None or args.static):
+        raise ValueError("retakes: ask for at least one of --transcript (repeats, restarts, fillers), --silence, --static")
+    res = svc.retakes(args.input, transcript=args.transcript, profile=args.language, min_confidence=args.min_confidence, silence=silence, static=args.static,
+                      combine=combine, output=args.output)
+    if args.json:
+        _print({"path": res["path"], "lines": res["lines"], "next": res["next"], **res["document"]}, True)
+        return 0
+    print(f"Nothing is cut yet. {len(res['lines'])} retake candidate(s) video-editing-skill found in {args.input} (written to {res['path']}):")
+    for line in res["lines"]:
+        print("  " + line)
+    if res["lines"]:
+        print(f"After the user says yes: video-agent plan {args.input} --set {rt.KEY}={res['path']}  (then approve each {rt.SUBJECT} decision they accept; reject the rest and revise)")
+    return 0
+
+
 def cmd_selects(args, svc: Service) -> int:
     """ADR-124: batch selects -- every shot of 1-50 clips kept or rejected with its reasons and the total duration. Nothing is rendered: the
     selects file is written for the user to approve, then `plan <clips> --set edit.selects=<file>`."""
@@ -1303,6 +1326,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--combine", choices=["and", "or"], help="silence and static together: both (and) or either (or)")
     p.add_argument("-o", "--output", help="where to write the proposals (default <workspace>/proposals/<stem>.proposals.json)")
     p.set_defaults(fn=cmd_propose)
+    p = sub.add_parser("retakes", help="retake candidates with their quoted words, found by video-editing-skill `propose`, for the user to approve one by one; nothing is cut (ADR-160)")
+    p.add_argument("input"); p.add_argument("--transcript", help="JSON {words: [{word, start, end}]} of the input: propose retakes (repeats, restarts, fragments, fillers)")
+    p.add_argument("--language", help="the transcript's language profile (en default, ja)"); p.add_argument("--min-confidence", type=float)
+    p.add_argument("--silence", action="store_true", help="propose silent spans"); p.add_argument("--silence-threshold", type=float, help="dB (-90..-5)")
+    p.add_argument("--silence-min", type=float, help="seconds (>= 0.05)"); p.add_argument("--static", action="store_true", help="propose spans without motion")
+    p.add_argument("--combine", choices=["and", "or"], help="silence and static together: both (and) or either (or)")
+    p.add_argument("-o", "--output", help="where to write the proposals (default <workspace>/proposals/<stem>.proposals.json)")
+    p.set_defaults(fn=cmd_retakes)
     p = sub.add_parser("selects", help="batch selects: keep or reject every shot of 1-50 clips with the reasons; nothing is rendered (ADR-124)")
     p.add_argument("inputs", nargs="+", help="a folder of clips or the clips (1-50)")
     p.add_argument("--min-shot", type=float, help="shortest usable shot in seconds (default 1.0)")

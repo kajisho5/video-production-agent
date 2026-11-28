@@ -46,7 +46,8 @@ from .image_prepare import PACKAGE as IMAGE_PACKAGE, describe as describe_prepar
 from .voice import OPERATIONS as VOICE_OPERATIONS, decide_voice, parse_voice_requirements
 from .dubbing import decide_dub
 from .publish import decide_publish
-from .editing import TRANSCRIPT_EDIT_OP
+from .editing import RETAKES_OP, TRANSCRIPT_EDIT_OP
+from .retakes import decide_retakes
 from .transcript_edit import decide_transcript_edit
 from .word_cut import AI_INTENT as WORD_CUT_AI_INTENT, SUBJECT as WORD_CUT_SUBJECT, decide_word_cut
 from .chapters import AI_INTENT as CHAPTERS_AI_INTENT, decide_chapters
@@ -471,6 +472,9 @@ def decide(reqs: List[Requirement], intent: Intent, analysis: AnalysisResult, in
     # ---- approved cut proposals (ADR-099): the spans of `edit.condense` the user approved by id, cut out of the one source they were measured on
     if CONDENSE_OP in edits:
         decide_condense(eng, edits[CONDENSE_OP], analysis, approval_for, probe_ids_of, cap_block)
+    # ---- retake candidates (ADR-160): video-editing-skill propose's candidates, one CONFIRM decision each, the quoted words in it
+    if RETAKES_OP in edits:
+        decide_retakes(eng, edits[RETAKES_OP], analysis, approval_for, probe_ids_of, cap_block, CONDENSE_SKILL)
     # ---- editing by transcript (ADR-123): the user's selection, placed by transcription-skill select and video-editing-skill ripple
     if TRANSCRIPT_EDIT_OP in edits:
         decide_transcript_edit(eng, edits[TRANSCRIPT_EDIT_OP], analysis, approval_for, probe_ids_of, cap_block, CONDENSE_SKILL)
