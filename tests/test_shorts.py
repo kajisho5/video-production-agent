@@ -100,6 +100,14 @@ class RuleTests(unittest.TestCase):
                 sh.derive_clips(clip(bad), segs, 60.0, REQ)
         for good in ("we cannot", "cannot ship", "this week,", "week", "can't we?", "Rewrite it", "we cannot ship this week, can't we? Rewrite it"):
             self.assertEqual(sh.derive_clips(clip(good), segs, 60.0, REQ)[0]["quote"], good)
+        for bad in ("we can'", "'t we?", "can'"):   # an apostrophe at the quote's edge inside a contraction
+            with self.assertRaises(sh.ClipError, msg=bad):
+                sh.derive_clips(clip(bad), segs, 60.0, REQ)
+        hi = numbered_segments([{"id": "seg_0001", "start": 2.0, "end": 22.0, "text": "यह किताब अच्छी है"}])
+        for bad in ("यह क", "ताब अच्छी"):   # a vowel sign belongs to its letter: `क` is not a word of `किताब`
+            with self.assertRaises(sh.ClipError, msg=bad):
+                sh.derive_clips(clip(bad), hi, 60.0, REQ)
+        self.assertEqual(sh.derive_clips(clip("यह किताब"), hi, 60.0, REQ)[0]["quote"], "यह किताब")
         ja = numbered_segments([{"id": "seg_0001", "start": 2.0, "end": 22.0, "text": "本日はご来場いただきありがとうございます"}])
         self.assertEqual(sh.derive_clips(clip("ご来場いただき"), ja, 60.0, REQ)[0]["quote"], "ご来場いただき")   # no spaces between words: any run
         zh = numbered_segments([{"id": "seg_0001", "start": 2.0, "end": 22.0, "text": "我们今天发布新产品"}])

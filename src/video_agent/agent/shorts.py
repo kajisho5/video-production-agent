@@ -146,32 +146,47 @@ _UNSPACED_SCRIPTS = ("CJK", "HIRAGANA", "KATAKANA", "HALFWIDTH KATAKANA", "IDEOG
 _APOSTROPHES = "'\u2019"
 
 
+def _word_char(c: str) -> bool:
+    """A letter or digit, or a combining mark (a vowel sign or an accent belongs to the letter before it: `ि` in `किताब`)."""
+    return c.isalnum() or unicodedata.category(c).startswith("M")
+
+
 def _spaced_letter(c: str) -> bool:
-    """A letter or digit of a script that separates its words with spaces (Latin, Cyrillic, Greek, Hangul, digits, ...)."""
-    return c.isalnum() and not unicodedata.name(c, "").startswith(_UNSPACED_SCRIPTS)
+    """A word character of a script that separates its words with spaces (Latin, Cyrillic, Greek, Devanagari, Hangul, digits, ...)."""
+    return _word_char(c) and not unicodedata.name(c, "").startswith(_UNSPACED_SCRIPTS)
+
+
+def _at(said: str, i: int) -> str:
+    return said[i] if 0 <= i < len(said) else ""
 
 
 def _inside_word(said: str, i: int, step: int) -> bool:
-    """Whether said[i] (the character just outside the quote, looking away from it by `step`) continues a word: a letter or digit, or an
+    """Whether said[i] (the character just outside the quote, looking away from it by `step`) continues a word: a word character, or an
     apostrophe followed by one (`can` in `can't`)."""
-    if not 0 <= i < len(said):
+    c = _at(said, i)
+    if not c:
         return False
-    c = said[i]
     if c in _APOSTROPHES:
-        j = i + step
-        return 0 <= j < len(said) and said[j].isalnum()
-    return c.isalnum()
+        n = _at(said, i + step)
+        return bool(n) and _word_char(n)
+    return _word_char(c)
+
+
+def _edge_ok(quote_edge: str, said: str, i: int, step: int) -> bool:
+    """One end of the quote: `quote_edge` is its first (step -1) or last (step 1) character, said[i] the character just outside it."""
+    if quote_edge in _APOSTROPHES:   # `we can'` of `we can't`, `'t ship`: an apostrophe at the edge with a word character just outside
+        c = _at(said, i)
+        return not (c and _word_char(c))
+    return not (_spaced_letter(quote_edge) and _inside_word(said, i, step))
 
 
 def _quoted(quote: str, said: str) -> bool:
-    """The (folded) quote occurs in the (folded) text as whole words: where its first or last character is a letter of a spaced script, the
-    text does not continue that word (`we can` is not a quote of `we cannot ship`). In a script without spaces any substring is words."""
+    """The (folded) quote occurs in the (folded) text as whole words: where its first or last character belongs to a word of a spaced script,
+    the text does not continue that word (`we can` is not a quote of `we cannot ship`). In a script without spaces any substring is words."""
     start = said.find(quote)
     while start >= 0:
         end = start + len(quote)
-        ok_start = not (_spaced_letter(quote[0]) and _inside_word(said, start - 1, -1))
-        ok_end = not (_spaced_letter(quote[-1]) and _inside_word(said, end, 1))
-        if ok_start and ok_end:
+        if _edge_ok(quote[0], said, start - 1, -1) and _edge_ok(quote[-1], said, end, 1):
             return True
         start = said.find(quote, start + 1)
     return False
