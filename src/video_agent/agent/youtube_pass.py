@@ -9,7 +9,7 @@ Parts whose Skill step is not in the pins are NOT planned and are said so in the
 
 - punch-in "at a share of the cuts": video-editing-skill PUNCH_IN is pinned, but the Project IR holds one `video.punch_in` range and the speaker's box is the
   user's (nothing here measures it); `edit.punch_in` stays the explicit way to ask for one zoom.
-- emphasis captions: remotion-ffmpeg-skill's Emphasis composition and `analyze --emphasis / --emphasis-auto` are pinned (0.19.0), but its `pipeline` (the one
+- emphasis captions: the Remotion Skill's Emphasis composition and `analyze --emphasis / --emphasis-auto` are pinned (0.19.0), but its `pipeline` (the one
   tool this agent calls) takes neither option, so no plan can ask for them.
 - sound effects at the cuts and at the emphasis: sound-design-skill `sfx-cues` (the cue sheet) is pinned, but audio-production-skill MIX / MIX_TRACKS (1.5.1)
   takes no start time per input, so a cue cannot be placed at its time. Asked only with `edit.youtube_pass.sfx=true` or the words 「効果音」 / "sound effects";
@@ -41,7 +41,7 @@ END_SCREEN_MODES = ("refuse", "report")
 NOT_PLANNED = {
     "punch_in": "video-editing-skill PUNCH_IN is pinned, but the Project IR holds one video.punch_in range and the speaker's box is the user's (nothing here measures it): "
                 "ask for one zoom with edit.punch_in (+ .scale, .subject); a share of the cuts needs several ranges in the IR, which it does not have",
-    "emphasis": "remotion-ffmpeg-skill's Emphasis composition and analyze --emphasis / --emphasis-auto are pinned (0.19.0), but its pipeline tool, the one this agent calls, "
+    "emphasis": "the Remotion Skill's Emphasis composition and analyze --emphasis / --emphasis-auto are pinned (0.19.0), but its pipeline tool, the one this agent calls, "
                 "takes neither option: it waits for them there",
     "sfx": "sound-design-skill sfx-cues (the cue sheet) is pinned, but audio-production-skill MIX / MIX_TRACKS (1.5.1) takes no start time per input, so a cue cannot be "
            "placed at its time: it waits for that in audio-production-skill",
