@@ -5066,3 +5066,68 @@ class FreezeReverseRealTests(unittest.TestCase):
         self.assertIn("video-editing/reverse", tools)
         self.assertIn("video-editing/freeze", tools)
         self.assertAlmostEqual(dur, 18.0, delta=0.1)
+
+
+class DeliveryPresetsRealTests(unittest.TestCase):
+    """ADR-162 (roadmap step 21) on the real engines: 「キーフィルで2本、1080i59.94相当の尺で」 on a 29.97 fps alpha graphic (QuickTime Animation, 120 frames) is
+    planned as a key-fill export and delivered as two ProRes files with 120 frames each at 30000/1001, qc-skill's key / fill check on the pair; the alpha master
+    keeps its alpha and states its mode; the intermediate is DNxHR; the aspect set is padded, never cropped."""
+
+    @classmethod
+    def setUpClass(cls):
+        ff = os.environ.get("VIDEO_AGENT_FFMPEG_SKILL_DIR")
+        listing = subprocess.run([sys.executable, str(Path(ff) / "scripts" / "export.py"), "--help"], capture_output=True, text=True).stdout if ff else ""
+        if "key-fill" not in listing or "--alpha-mode" not in listing:
+            raise unittest.SkipTest("needs an ffmpeg-skill whose export.py offers --preset key-fill and --alpha-mode (4.x)")
+        cls.tmp = os.path.realpath(tmp_dir(cls, prefix="va_dpreset_"))
+        cls.src = str(Path(cls.tmp) / "src" / "graphic.mov")
+        Path(cls.src).parent.mkdir(parents=True)
+        # a 4.004 s graphic at 30000/1001 with a moving alpha edge: 120 frames, an alpha plane (the first 0.5 s fade in)
+        subprocess.run(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=0x2060ff:s=1280x720:r=30000/1001:d=4.004,format=rgba",
+                        "-vf", "format=rgba,fade=t=in:st=0:d=0.5:alpha=1,fade=t=out:st=3.5:d=0.5:alpha=1", "-c:v", "qtrle", cls.src], check=True)
+
+    def _probe(self, path):
+        pr = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-count_frames", "-show_entries", "stream=codec_name,pix_fmt,width,height,r_frame_rate,nb_read_frames",
+                             "-of", "json", path], capture_output=True, text=True, check=True)
+        return json.loads(pr.stdout)["streams"][0]
+
+    def _run(self, name, reqs, text=""):
+        svc = Service(workspace=str(Path(self.tmp) / name))
+        ir = svc.plan([self.src], "generic", request_text=text, user_requirements=reqs)
+        self.assertEqual(svc.validate(ir).errors, [])
+        self.assertEqual(ir.doc["plan"]["status"], "APPROVED", ir.doc["plan"]["summary"])
+        path = str(Path(svc.workspace) / "plans" / "graphic.project.json")
+        save_ir(ir, path)
+        out = svc.render(load_ir(path), path, approve=["all"])
+        self.assertIn(out["status"], ("COMPLETED", "REVIEW"), out.get("execution", {}).get("failed_op"))
+        return svc, ir, out
+
+    def test_key_fill_two_files_of_equal_frames(self):
+        svc, ir, out = self._run("kf", {}, "キーフィルで2本、1080i59.94相当の尺で")
+        arts = {a["logical_name"]: a for a in out["artifacts"]}
+        asset = list(ir.doc["assets"])[0]
+        fill, key = arts[f"{asset}_delivery_key_fill"], arts[f"{asset}_delivery_key_fill_key"]
+        pf, pk = self._probe(fill["path"]), self._probe(key["path"])
+        print(f"key-fill: fill {pf['codec_name']} {pf['pix_fmt']} {pf['nb_read_frames']} frames {pf['r_frame_rate']}; key {pk['codec_name']} {pk['nb_read_frames']} frames {pk['r_frame_rate']}")
+        self.assertEqual((pf["nb_read_frames"], pk["nb_read_frames"]), ("120", "120"))
+        self.assertEqual((pf["r_frame_rate"], pk["r_frame_rate"]), ("30000/1001", "30000/1001"))
+        self.assertEqual((pf["width"], pf["height"]), (pk["width"], pk["height"]))
+        item = next((i for i in fill["qa"]["items"] if i["name"] == "video.key_fill_match"), None)
+        self.assertIsNotNone(item, [i["name"] for i in fill["qa"]["items"]])
+        print(f"qc key / fill: {item['status']} ({item['observed']})")
+        if os.environ.get("VIDEO_AGENT_QC_DIR"):
+            self.assertEqual(item["status"], "PASS", item)
+        else:
+            self.assertEqual(item["status"], "WARN", item)   # without qc-skill the pair is reported as not checked, never as a pass
+
+    def test_alpha_master_intermediate_and_aspect_set(self):
+        svc, ir, out = self._run("set", {"delivery.preset": "alpha-master,intermediate,aspect-set", "delivery.preset.alpha_mode": "premultiplied", "delivery.preset.aspects": "9:16,1:1"})
+        arts = {a["logical_name"].split("_delivery_", 1)[1]: a for a in out["artifacts"] if "_delivery_" in a["logical_name"]}
+        am, im = self._probe(arts["alpha_master"]["path"]), self._probe(arts["intermediate"]["path"])
+        v, sq = self._probe(arts["aspect_9x16"]["path"]), self._probe(arts["aspect_1x1"]["path"])
+        print(f"alpha master {am['codec_name']} {am['pix_fmt']}; intermediate {im['codec_name']}; 9:16 {v['width']}x{v['height']}; 1:1 {sq['width']}x{sq['height']}")
+        self.assertEqual(am["codec_name"], "prores"); self.assertTrue(am["pix_fmt"].startswith("yuva"), am)
+        self.assertEqual(im["codec_name"], "dnxhd")
+        self.assertEqual((v["width"], v["height"]), (1080, 1920)); self.assertEqual((sq["width"], sq["height"]), (1080, 1080))
+        for p in (am, im):
+            self.assertEqual((p["nb_read_frames"], p["r_frame_rate"]), ("120", "30000/1001"))

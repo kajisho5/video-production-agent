@@ -102,6 +102,7 @@ from .agent.finishing import THUMBNAIL_KEYS as _THUMBNAIL_REQUIREMENT_KEYS, THUM
 from .agent.thumbnail_features import PATH_KEYS as _THUMBNAIL_PATH_KEYS, thumbnail_faces_kinds   # ADR-104
 from .agent.timeline import TIMELINE_KEY, parse_timeline_requirement
 from .agent.takes import AI_INTENT as TAKE_AI_INTENT, BEAT_KIND, REQUIREMENT_KEYS as _TAKES_REQUIREMENT_KEYS, parse_takes_requirements
+from .agent import delivery_presets as dpresets_task
 from .agent import transcript_edit as transcript_edit_task
 from .agent import chapters as chapters_task
 from .agent import shorts as shorts_task
@@ -2334,6 +2335,9 @@ class Service:
                     # in-workspace file yet to register as an Artifact)
                     continue
                 rows.append({"logical": logical, "type": t.get("artifact_type", "MASTER"), "sources": list(subject["sources"]), "format": planned.get(logical, {}).get("format") or t.get("preset") or "", "target": t["id"], "target_decision_ids": list(t.get("decision_ids") or [])})
+                if t.get("key") and f"{logical}_key" in paths:   # ADR-162: the key of a key-fill pair, a deliverable of the same target
+                    rows.append({"logical": f"{logical}_key", "type": t.get("artifact_type", "MASTER"), "sources": list(subject["sources"]), "format": "key-fill:key", "target": f"{t['id']}_key",
+                                 "target_decision_ids": list(t.get("decision_ids") or [])})
             for o in d["plan"].get("outputs") or []:   # finishing outputs of the subject (ADR-031): the subtitle sidecar and the thumbnail; the editor timeline (ADR-052)
                 if o.get("role") in ("CAPTIONS", "THUMBNAIL", "THUMBNAIL_LAYERS", "TIMELINE", mic_task.TRACKS_ROLE) and (o.get("expected") or {}).get("source") == asset_id and o["logical"] in paths:
                     rows.append({"logical": o["logical"], "type": o["role"], "sources": list(subject["sources"]), "format": o.get("format") or "", "target": o["role"].lower()})
@@ -2707,6 +2711,7 @@ _SWITCH_REQUIREMENT_KEYS = frozenset(   # surface (1): what a request asks for
     | {"qc"}
     | set(QC_REFERENCE_KEYS)   # ADR-058: qc.reference_video / qc.reference_metrics / qc.min_*
     | set(_TAKES_REQUIREMENT_KEYS)
+    | set(dpresets_task.REQUIREMENT_KEYS)   # ADR-162: delivery.preset and its refinements
     | set(word_cut_task.REQUIREMENT_KEYS)   # ADR-109: edit.word_cut and its pre / post roll
     | set(_FACE_REQUIREMENT_KEYS)   # ADR-090: edit.redact_faces and its refinements
     | set(mic_task.REQUIREMENT_KEYS)   # ADR-134: audio.microphones, audio.automix(.*), audio.language_tracks(.*)

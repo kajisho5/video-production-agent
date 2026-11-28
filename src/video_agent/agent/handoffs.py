@@ -92,6 +92,8 @@ def check_job_keys(user_requirements: Dict[str, Any]) -> None:
                 raise EditRequirementError(str(e))
             if _value(user_requirements.get(JOB_PREFIX + name)) not in _ON:
                 raise EditRequirementError(f"{k} needs {JOB_PREFIX}{name}=true")
+            if name == "render_3d" and param == "alpha_mode" and _value(user_requirements.get("job.render_3d.transparent")) not in _ON:
+                raise EditRequirementError("job.render_3d.alpha_mode needs job.render_3d.transparent=true (blender-skill: --alpha-mode requires --transparent)")   # ADR-162
             continue
         if _value(v) not in _ON + _OFF:
             raise EditRequirementError(f"{k} is a switch (true / false), got {v!r}")
