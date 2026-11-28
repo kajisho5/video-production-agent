@@ -1,0 +1,16 @@
+{
+ "name": "view_thirty_minutes_in_12kb_same_cuts",
+ "view": {
+  "minutes": 30
+ },
+ "expect": {
+  "max_bytes": 12288,
+  "raw_at_least": 300000,
+  "provenance_kinds": [
+   "shot_table",
+   "speech_regions",
+   "transcript"
+  ],
+  "images_planned_at_least": 2
+ }
+}

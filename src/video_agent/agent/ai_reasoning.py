@@ -22,15 +22,16 @@ from ..temporal.events import safe_event_summary
 from ..media.analyzer import AnalysisResult
 from ..models import Inference, now_iso
 from ..providers import AIProvider, AIProviderError, AIRequest, AIResponse
+from . import edit_view as edit_view_task
 
 AI_KIND_PREFIX = "ai_recommendation:"
 RESULT_SCHEMA = {"recommendations": [{"intent": "<production skill name>", "asset_id": "<asset id>", "statement": "<one sentence>",
                                       "confidence": "0..1", "evidence": ["<observation / event id>"], "params": {}}]}
 
 
-def build_request(analysis: AnalysisResult, skills: List[str], context: Optional[Dict[str, Any]] = None) -> AIRequest:
+def build_request(analysis: AnalysisResult, skills: List[str], context: Optional[Dict[str, Any]] = None, edit_view: Optional[Dict[str, Any]] = None) -> AIRequest:
     """Evidence summary for the provider: assets (id, type, technical facts), observations (id, kind, data) and timeline
-    events (id, type, range). Paths are reduced to basenames (the asset name, and every path-like key in technical facts,
+    events (id, type, range). With an edit view (ADR-143) the transcript / shot / region / turn data is the view's, not the observations'. Paths are reduced to basenames (the asset name, and every path-like key in technical facts,
     observation data and event metadata: ADR-069); nothing executable or secret is included."""
     inputs = {
         "assets": [{"id": a.id, "name": a.path.replace("\\", "/").split("/")[-1], "type": a.type, "technical": scrub_for_ai(a.technical or {})} for a in analysis.assets],
@@ -38,6 +39,10 @@ def build_request(analysis: AnalysisResult, skills: List[str], context: Optional
         "events": [x for x in (safe_event_summary(e.to_dict()) for e in analysis.timeline.events) if x],   # validated existing events, never AI_GENERATED ones
     }
     ctx = {"allowed_intents": sorted(skills), **(context or {})}
+    if edit_view is not None:   # ADR-143: the compact view goes to the provider instead of the raw transcript / shots / regions / turns
+        inputs["observations"] = edit_view_task.stub_observations(inputs["observations"], edit_view)
+        inputs["events"] = edit_view_task.stub_events(inputs["events"], edit_view)
+        ctx.update(edit_view_task.ai_context(edit_view))
     return AIRequest(task_type="production_recommendation", inputs=inputs, schema=RESULT_SCHEMA, context=ctx)
 
 
