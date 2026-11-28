@@ -366,7 +366,7 @@ class Service:
         folder.mkdir(parents=True, exist_ok=True)
         made: List[Dict[str, Any]] = []
         if images is None or images:
-            router = self.adapter([])
+            router = self.adapter(list(d["execution"].get("allowed_inputs") or []))   # the plan's own input roots: the frames are of the source
             explicit, default = self._providers((d["request"].get("args") or {}).get("requirements"))
             look_tool = self.registry.resolve_tools(self.caps.resolve(), router.supports, explicit=explicit, default=default).get("visual_inspection")   # the registry's pick, never a literal
             for rec in view["assets"]:

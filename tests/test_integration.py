@@ -5066,3 +5066,115 @@ class FreezeReverseRealTests(unittest.TestCase):
         self.assertIn("video-editing/reverse", tools)
         self.assertIn("video-editing/freeze", tools)
         self.assertAlmostEqual(dur, 18.0, delta=0.1)
+
+
+class EditViewRealTests(unittest.TestCase):
+    """ADR-143 (roadmap step 14): the edit view of a real plan, with the contact sheet and shot frames made by the real ffmpeg-skill `look` through the registry's
+    visual_inspection tool. The transcript and the shot table are put into the recorded plan as measurements (this class does not need transcription-skill or
+    detection-skill): the view is built from them, and the files `look` made are real PNGs with their sha256 recorded."""
+
+    def test_the_sheet_and_the_shot_frames_are_real_pngs(self):
+        tmp = os.path.realpath(tmp_dir(self, prefix="va_view_"))
+        src = str(Path(tmp) / "src" / "clip.mp4")
+        Path(src).parent.mkdir(parents=True)
+        make_media(src)
+        svc = Service(workspace=str(Path(tmp) / "ws"))
+        ir = svc.plan([src], "generic", user_requirements={"edit.trim_leading_silence": False, "edit.trim_trailing_silence": False})
+        asset = next(iter(ir.doc["assets"]))
+        words = [[0.5 + 0.3 * i, 0.5 + 0.3 * i + 0.25, w] for i, w in enumerate("this is the first sentence of a short talk".split())]
+        segs = [{"id": "seg_0001", "start": words[0][0], "end": words[-1][1], "text": " ".join(w[2] for w in words), "words": [{"start": a, "end": b, "text": t} for a, b, t in words]}]
+        ir.doc["analysis"]["observations"] += [
+            {"id": "obs_tr", "kind": "transcript", "asset_id": asset, "source": "transcription-skill/transcribe@0.11", "data": {"segments": segs, "language": "en"}, "provenance": "OBSERVED"},
+            {"id": "obs_sh", "kind": "shot_table", "asset_id": asset, "source": "detection-skill/shots@0.2", "provenance": "OBSERVED",
+             "data": {"shots": [{"start": 0.0, "end": 5.0}, {"start": 5.0, "end": 11.0}, {"start": 11.0, "end": 16.0}]}}]
+        path = str(Path(svc.workspace) / "plans" / "clip.project.json")
+        save_ir(ir, path)
+        res = svc.edit_view(load_ir(path), path, image_limit=4)
+        print(f"edit view {res['view_id']}: {res['bytes']} bytes, images made {res['images_made']} of {len(res['view']['assets'][0]['images'])}, failed {res['images_failed']}")
+        self.assertEqual(res["images_failed"], [])
+        self.assertEqual(res["images_made"], 4)
+        self.assertLessEqual(res["bytes"], 12288)
+        doc = json.loads(Path(res["path"]).read_text(encoding="utf-8"))
+        made = doc["made"]["images"]
+        self.assertEqual([m["kind"] for m in made], ["sheet", "frame", "frame", "frame"])
+        for m in made:
+            f = Path(svc.workspace) / m["file"]
+            self.assertEqual(f.read_bytes()[:8], b"\x89PNG\r\n\x1a\n", m)
+            self.assertTrue(m["sha256"] and m["bytes"] > 1000)
+        self.assertEqual(svc.artifact_store().get(res["artifact_id"]).type, "EDIT_VIEW")
+
+
+class SelfReviewRealTests(unittest.TestCase):
+    """ADR-144 (roadmap step 15) on the real engine, video-editing-skill and qc-skill, with a rule-based fake brain (no model is run): a cut inside a word is moved
+    in round 1 and the re-render has the new length; at the join of a loud and a quiet clip the real qc-skill measures the level jump and the planned cut, and the
+    real `look` makes the frames either side. The transcript and the shot table are put into the recorded plan as measurements."""
+
+    @staticmethod
+    def _brain(**kw):
+        from test_cut_review import _Brain
+        return _Brain(**kw)
+
+    @staticmethod
+    def _duration(path):
+        return float(json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "json", path], capture_output=True, text=True,
+                                               check=True).stdout)["format"]["duration"])
+
+    def test_a_cut_inside_a_word_is_moved_in_round_one(self):
+        from test_cut_review import ROWS, SEGMENTS, transcript_obs
+        if not os.environ.get("VIDEO_AGENT_VIDEO_EDITING_DIR"):
+            self.skipTest("needs VIDEO_AGENT_VIDEO_EDITING_DIR")
+        tmp = os.path.realpath(tmp_dir(self, prefix="va_review_"))
+        src = str(Path(tmp) / "src" / "clip.mp4")
+        Path(src).parent.mkdir(parents=True)
+        make_media(src)
+        svc = Service(workspace=str(Path(tmp) / "ws"))
+        svc.provider = self._brain()
+        ir = svc.plan([src], "generic", user_requirements={"edit.trim": "2.45-9.0", "edit.precision": "frame", "edit.trim_leading_silence": False, "edit.trim_trailing_silence": False})
+        asset = next(iter(ir.doc["assets"]))
+        ir.doc["analysis"]["observations"].append(transcript_obs(asset))
+        path = str(Path(svc.workspace) / "plans" / "clip.project.json")
+        save_ir(ir, path)
+        out = svc.self_review(load_ir(path), path)
+        self.assertEqual(out["status"], "WAITING_FOR_APPROVAL", out)
+        first = [a for a in svc.artifact_store().list() if a.type == "MASTER"]
+        d0 = self._duration(first[0].path)
+        svc.approve(load_ir(path), path, ["all"], who="the user")
+        out = svc.self_review(load_ir(path), path)
+        self.assertEqual(out["status"], "CLEAN", out)
+        rec = load_ir(path).doc["execution"]["self_review"]
+        art = next(a for a in svc.artifact_store().list() if a.type == "MASTER" and a.job_id == rec["looks"][-1]["job_id"])
+        d1 = self._duration(art.path)
+        print(f"cut inside 'regulatory' moved 2.45 -> 2.05 s: delivered {d0:.3f} s -> {d1:.3f} s; rounds {out['rounds']}, looks {out['looks']}")
+        self.assertAlmostEqual(d0, 6.55, delta=0.15)
+        self.assertAlmostEqual(d1, 6.95, delta=0.15)
+
+    def test_the_join_of_a_loud_and_a_quiet_clip_is_measured_by_qc_skill(self):
+        if not (os.environ.get("VIDEO_AGENT_VIDEO_EDITING_DIR") and os.environ.get("VIDEO_AGENT_QC_DIR")):
+            self.skipTest("needs VIDEO_AGENT_VIDEO_EDITING_DIR and VIDEO_AGENT_QC_DIR")
+        tmp = os.path.realpath(tmp_dir(self, prefix="va_review_"))
+        clips = []
+        for name, vol, pic in (("loud", "1.0", "testsrc2"), ("quiet", "0.08", "smptebars")):
+            p = str(Path(tmp) / "src" / f"{name}.mp4")
+            Path(p).parent.mkdir(parents=True, exist_ok=True)
+            subprocess.run(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", f"{pic}=size=320x240:rate=25", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
+                            "-af", f"volume={vol}", "-t", "8", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", p], check=True)
+            clips.append(p)
+        svc = Service(workspace=str(Path(tmp) / "ws"))
+        brain = self._brain(level=True)
+        svc.provider = brain
+        ir = svc.plan(clips, "generic", user_requirements={"edit.concat": True})
+        path = str(Path(svc.workspace) / "plans" / "pair.project.json")
+        save_ir(ir, path)
+        out = svc.self_review(load_ir(path), path)
+        look = next(r for r in brain.requests if "cut_review" in r.context)
+        (join,) = [b for b in look.inputs["boundaries"] if b["kind"] == "join"]
+        print(f"join at {join['delivered_s']} s: level {join['qc']['level']}, planned cut {join['qc']['cut']}, frames {[f.get('error') or f['sha256'][:8] for f in join['frames']]}")
+        self.assertAlmostEqual(join["delivered_s"], 8.0, delta=0.1)
+        self.assertTrue(join["qc"]["level"]["measured"])
+        self.assertFalse(join["qc"]["level"]["within_limit"])
+        self.assertTrue(join["qc"]["cut"]["measured"])
+        self.assertTrue(join["qc"]["cut"]["matches_plan"], "two different pictures: the planned cut is seen")
+        self.assertEqual([f["side"] for f in join["frames"]], ["before", "after"])
+        self.assertTrue(all(f.get("sha256") for f in join["frames"]), join["frames"])
+        self.assertEqual(out["status"], "STOPPED", out)
+        self.assertIn("loudness_jump", out["reason"])
