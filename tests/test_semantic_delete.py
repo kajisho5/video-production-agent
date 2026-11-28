@@ -330,6 +330,17 @@ class PipelineTests(unittest.TestCase):
         doc = load_ir(path).doc
         self.assertEqual([d["params"]["remove"] for d in self.cuts(doc) if d["status"] != "REJECTED"], [first])
 
+    def test_the_diff_tells_one_cut_from_another_of_the_same_source(self):
+        from video_agent.project.diff import _dkey, plan_diff
+        _, ir, _ = self.plan(_Cuts([WEATHER, REPEAT]))
+        a, b = self.cuts(ir.doc)
+        self.assertNotEqual(_dkey(a), _dkey(b))
+        new = copy.deepcopy(ir.doc)
+        new["decisions"] = [d for d in new["decisions"] if d["id"] != b["id"]]
+        diff = plan_diff(ir.doc, new)
+        self.assertFalse(diff["empty"])
+        self.assertTrue(any("removed" in str(v) or v for v in diff["decisions"].values()))
+
     def test_a_rejected_cut_is_not_executed(self):
         svc, ir, path = self.plan(_Cuts([WEATHER, REPEAT]))
         weather = next(d for d in self.cuts(ir.doc) if d["params"]["semantic"]["kind"] == "off_topic")
