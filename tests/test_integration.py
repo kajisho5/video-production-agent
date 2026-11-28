@@ -5066,3 +5066,39 @@ class FreezeReverseRealTests(unittest.TestCase):
         self.assertIn("video-editing/reverse", tools)
         self.assertIn("video-editing/freeze", tools)
         self.assertAlmostEqual(dur, 18.0, delta=0.1)
+
+
+class EditViewRealTests(unittest.TestCase):
+    """ADR-143 (roadmap step 14): the edit view of a real plan, with the contact sheet and shot frames made by the real ffmpeg-skill `look` through the registry's
+    visual_inspection tool. The transcript and the shot table are put into the recorded plan as measurements (this class does not need transcription-skill or
+    detection-skill): the view is built from them, and the files `look` made are real PNGs with their sha256 recorded."""
+
+    def test_the_sheet_and_the_shot_frames_are_real_pngs(self):
+        tmp = os.path.realpath(tmp_dir(self, prefix="va_view_"))
+        src = str(Path(tmp) / "src" / "clip.mp4")
+        Path(src).parent.mkdir(parents=True)
+        make_media(src)
+        svc = Service(workspace=str(Path(tmp) / "ws"))
+        ir = svc.plan([src], "generic", user_requirements={"edit.trim_leading_silence": False, "edit.trim_trailing_silence": False})
+        asset = next(iter(ir.doc["assets"]))
+        words = [[0.5 + 0.3 * i, 0.5 + 0.3 * i + 0.25, w] for i, w in enumerate("this is the first sentence of a short talk".split())]
+        segs = [{"id": "seg_0001", "start": words[0][0], "end": words[-1][1], "text": " ".join(w[2] for w in words), "words": [{"start": a, "end": b, "text": t} for a, b, t in words]}]
+        ir.doc["analysis"]["observations"] += [
+            {"id": "obs_tr", "kind": "transcript", "asset_id": asset, "source": "transcription-skill/transcribe@0.11", "data": {"segments": segs, "language": "en"}, "provenance": "OBSERVED"},
+            {"id": "obs_sh", "kind": "shot_table", "asset_id": asset, "source": "detection-skill/shots@0.2", "provenance": "OBSERVED",
+             "data": {"shots": [{"start": 0.0, "end": 5.0}, {"start": 5.0, "end": 11.0}, {"start": 11.0, "end": 16.0}]}}]
+        path = str(Path(svc.workspace) / "plans" / "clip.project.json")
+        save_ir(ir, path)
+        res = svc.edit_view(load_ir(path), path, image_limit=4)
+        print(f"edit view {res['view_id']}: {res['bytes']} bytes, images made {res['images_made']} of {len(res['view']['assets'][0]['images'])}, failed {res['images_failed']}")
+        self.assertEqual(res["images_failed"], [])
+        self.assertEqual(res["images_made"], 4)
+        self.assertLessEqual(res["bytes"], 12288)
+        doc = json.loads(Path(res["path"]).read_text(encoding="utf-8"))
+        made = doc["made"]["images"]
+        self.assertEqual([m["kind"] for m in made], ["sheet", "frame", "frame", "frame"])
+        for m in made:
+            f = Path(svc.workspace) / m["file"]
+            self.assertEqual(f.read_bytes()[:8], b"\x89PNG\r\n\x1a\n", m)
+            self.assertTrue(m["sha256"] and m["bytes"] > 1000)
+        self.assertEqual(svc.artifact_store().get(res["artifact_id"]).type, "EDIT_VIEW")
