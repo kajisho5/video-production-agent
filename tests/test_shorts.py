@@ -91,6 +91,20 @@ class RuleTests(unittest.TestCase):
         got = sh.derive_clips({"clips": [dict(THREE["clips"][0], quote="The  WHOLE room")]}, SEGS, 1800.0, REQ)
         self.assertEqual(got[0]["quote"], "The WHOLE room")
 
+    def test_a_quote_is_whole_words(self):
+        segs = numbered_segments([{"id": "seg_0001", "start": 2.0, "end": 22.0, "text": "we cannot ship this week, can't we? Rewrite it"}])
+        def clip(quote):
+            return {"clips": [{"first_segment": 0, "last_segment": 0, "hook": "Ship", "quote": quote}]}
+        for bad in ("we can", "annot ship", "this wee", "write it", "ship this week, can"):   # each ends or starts inside a word
+            with self.assertRaises(sh.ClipError, msg=bad):
+                sh.derive_clips(clip(bad), segs, 60.0, REQ)
+        for good in ("we cannot", "cannot ship", "this week,", "week", "can't we?", "Rewrite it", "we cannot ship this week, can't we? Rewrite it"):
+            self.assertEqual(sh.derive_clips(clip(good), segs, 60.0, REQ)[0]["quote"], good)
+        ja = numbered_segments([{"id": "seg_0001", "start": 2.0, "end": 22.0, "text": "本日はご来場いただきありがとうございます"}])
+        self.assertEqual(sh.derive_clips(clip("ご来場いただき"), ja, 60.0, REQ)[0]["quote"], "ご来場いただき")   # no spaces between words: any run
+        zh = numbered_segments([{"id": "seg_0001", "start": 2.0, "end": 22.0, "text": "我们今天发布新产品"}])
+        self.assertEqual(sh.derive_clips(clip("发布新"), zh, 60.0, REQ)[0]["quote"], "发布新")
+
     def test_requirements(self):
         self.assertIsNone(sh.parse_shorts_requirements(reqmap()))
         r = sh.parse_shorts_requirements(reqmap(shorts__count=3))
@@ -101,6 +115,10 @@ class RuleTests(unittest.TestCase):
                     {"shorts__count": 3, "shorts__size": 2}):
             with self.assertRaises(EditRequirementError, msg=str(bad)):
                 sh.parse_shorts_requirements(reqmap(**bad))
+        sh.check_keys({sh.MAX_KEY: 30}, base={sh.COUNT_KEY: 3})   # a revision: the count is the plan's
+        for user, base in (({sh.MAX_KEY: 30}, {}), ({sh.MAX_KEY: 120}, {sh.COUNT_KEY: 3, sh.PLATFORM_KEY: "reels"}), ({sh.PRIVACY_KEY: "public"}, {sh.COUNT_KEY: 3})):
+            with self.assertRaises(EditRequirementError, msg=str((user, base))):
+                sh.check_keys(user, base=base)
 
     def test_the_child_project_keys(self):
         c = sh.derive_clips(THREE, SEGS, 1800.0, REQ)[0]
@@ -181,11 +199,24 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(again["clips"][0]["project"], first)
         self.assertEqual(load_ir(first).doc["plan"]["id"], load_ir(again["clips"][0]["project"]).doc["plan"]["id"], "the approved clip's plan is kept")
 
+    def test_a_revised_length_limit_goes_with_the_count_the_plan_has(self):
+        svc, ir, path = self.plan(_Clips(THREE))
+        svc.revise(load_ir(path), path, user_requirements={sh.MIN_KEY: 15})   # the plan has shorts.count=3
+        rec = load_ir(path).doc["delivery"]["shorts"]
+        self.assertEqual((rec["min_seconds"], len(rec["clips"])), (15.0, 3))
+        self.assertEqual(svc.validate(load_ir(path)).errors, [])
+        with self.assertRaises(ValueError):   # still range-checked against the plan's platform
+            svc.revise(load_ir(path), path, user_requirements={sh.MAX_KEY: 500})
+        fresh = pipeline_service(self.tmp)
+        fresh.provider = _Clips(THREE)
+        with self.assertRaises(ValueError):   # a new plan still needs the count
+            fresh.plan([self.src], "generic", user_requirements={sh.MAX_KEY: 30}, params={"language": "en"}, chunk_seconds=0)
+
     def test_a_refused_set_is_recorded_and_no_clip_is_planned(self):
         svc, ir, _ = self.plan(_Clips({"clips": [dict(THREE["clips"][0], quote="never said")]}))
         (d,) = [x for x in ir.doc["decisions"] if x["subject"] == sh.SET_SUBJECT]
         self.assertEqual(d["type"], "KEEP")
-        self.assertIn("not words of segments", d["params"]["refused"])
+        self.assertIn("not whole words of segments", d["params"]["refused"])
         self.assertNotIn("shorts", ir.doc["delivery"])
         self.assertEqual(svc.validate(ir).errors, [])
 

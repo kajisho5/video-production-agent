@@ -83,15 +83,17 @@ def requested(user_requirements: Dict[str, Any]) -> bool:
     return v is not None and v is not False and not (isinstance(v, str) and v.strip().lower() in ("false", "no", "off", "0"))
 
 
-def check_keys(user_requirements: Dict[str, Any]) -> None:
-    """The `--set` gate: known keys, a switch, the minimum in range (before any analysis runs)."""
+def check_keys(user_requirements: Dict[str, Any], base: Optional[Dict[str, Any]] = None) -> None:
+    """The `--set` gate: known keys, a switch, the minimum in range (before any analysis runs). `base` (a revision): the values the plan
+    already has; the new keys are checked together with them, so a new minimum goes with the switch the plan already has."""
     given = {k: v for k, v in (user_requirements or {}).items() if k == KEY or k.startswith(KEY + ".")}
     if not given:
         return
     unknown = sorted(k for k in given if k not in REQUIREMENT_KEYS)
     if unknown:
         raise ValueError(f"unknown requirement key(s): {', '.join(unknown)}; {KEY}.* keys are {', '.join(REQUIREMENT_KEYS)}")
-    parse_chapter_requirements({k: Requirement(key=k, value=v, provenance="USER", source="cli") for k, v in given.items()})
+    effective = {**{k: v for k, v in (base or {}).items() if k in REQUIREMENT_KEYS}, **given}
+    parse_chapter_requirements({k: Requirement(key=k, value=v, provenance="USER", source="cli") for k, v in effective.items()})
 
 
 # ---- the transcript ------------------------------------------------------------------------------------------------------
