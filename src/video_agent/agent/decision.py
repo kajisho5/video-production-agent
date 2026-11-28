@@ -218,6 +218,11 @@ def decide(reqs: List[Requirement], intent: Intent, analysis: AnalysisResult, in
     # the reading of the user's brief (ADR-061): one record citing the brief and every requirement taken from it
     decide_brief(eng, reqs)
 
+    # the YouTube editing pass (ADR-161): every part, planned or not, with its reason
+    from . import youtube_pass as ytp
+    from .finishing import parse_motion_requirements
+    ytp.decide(eng, m, mg_planned=bool(parse_motion_requirements(m)))
+
     def cap_missing(skill: str) -> Optional[str]:
         """Why `skill` cannot run here (missing capabilities / no executable tool), or None; decides nothing (cap_block does)."""
         missing = registry.missing_capabilities(skill, caps)
