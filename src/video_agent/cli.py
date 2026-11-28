@@ -13,6 +13,8 @@ from .agent.ingest import IngestError, IngestRecord, fetch_url, is_url, url_fetc
 from .agent import offload as offload_task
 from .capabilities import CapabilityResolver
 from .project import default_plan_path, load_ir, save_ir
+from . import template_cli
+from .agent import templates as templates_task
 from .service import Service
 
 
@@ -332,12 +334,19 @@ def cmd_plan(args, svc: Service) -> int:
     if blocked is not None:
         return blocked
     answer = _brief_answer(args)
-    ir = svc.plan(args.inputs, args.profile, request_text=args.request or "", user_requirements=_kv(args.set), project_name=args.name, hash_sources=not args.no_hash,
+    try:
+        tpl = template_cli.plan_options(args, svc, _kv(args.set))   # ADR-170: --template NAME: validated against the current contracts before anything is planned
+    except templates_task.TemplateError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    ir = svc.plan(args.inputs, tpl["profile"] if tpl else args.profile, request_text=args.request or "", user_requirements=tpl["requirements"] if tpl else _kv(args.set), project_name=args.name, hash_sources=not args.no_hash,
                   strategy=args.strategy, use_cache=not args.no_cache, kinds=args.kinds, params={"language": args.language, "offline": True if args.offline else None},
                   ingest_records=ingest, brief=args.brief or "", brief_answer=answer, ai_model=args.ai_model or "host-chat",
                   channel=getattr(args, "channel", None), use_preferences=not getattr(args, "no_preferences", False),
                   entity_project=getattr(args, "entity_project", None), use_entities=not getattr(args, "no_entities", False),
                   chunk_seconds=getattr(args, "chunk_seconds", None))
+    if tpl:
+        templates_task.finish(ir, tpl["record"])
     if getattr(args, "deadline", None):
         try:
             svc.apply_deadline(ir, args.deadline)
@@ -1356,6 +1365,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--chunk-seconds", type=float, metavar="S", help="render the delivery in chunks of S seconds on whole frames (ADR-135; default: 600 s chunks "
                    "for a programme of 30 min or more; 0: never chunk); render --resume restarts at the first unfinished chunk")
     p.add_argument("--deadline", help="deadline mode (撮って出し, ADR-133): 30m, 1h30m, 90s, minutes, or HH:MM; optional finishing that would miss it is dropped, and the plan says so")
+    template_cli.add_plan_args(p)
     p.set_defaults(fn=cmd_plan)
     p = sub.add_parser("follow", help="follow a recording still being written (MKV / MPEG-TS / fragmented MP4) until it is complete, then plan it (ADR-136)")
     p.add_argument("recording")
@@ -1424,6 +1434,7 @@ def build_parser() -> argparse.ArgumentParser:
     q = psub.add_parser("rollback", help="a new version whose rules are those of an earlier one (nothing is deleted)"); q.add_argument("--channel")
     q.add_argument("--to", type=int, dest="to_v", required=True); q.add_argument("--by"); q.add_argument("--reason", default="")
     p.set_defaults(fn=cmd_preferences)
+    template_cli.register(sub)
     p = sub.add_parser("entities", help="the entity memory: people and proper nouns applied to transcription, subtitles, lower thirds and dubbing (ADR-128)")
     esub = p.add_subparsers(dest="ent_cmd", required=True)
 
