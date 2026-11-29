@@ -12,6 +12,9 @@ completed | failed, `output`), the failure shape (`status: failed`, `error`, `ki
 doctor (`scripts/doctor.py --json [--project DIR]`) → `ok` and `checks[]` {check, ok, value, fix} (python, node, npm, ffmpeg-skill, ffmpeg and,
 with --project, the project's Remotion install).
 
+ADR-171 (remotion-ffmpeg-skill 0.21.0): the Emphasis composition takes `--words` (word timings), `--emphasis` (the words to emphasise) and `--emphasis-auto`
+(`numbers`, `names`); the agent sends them as files the user names or as lists of its own (written next to the render, in the step's folder).
+
 What the agent sends is only what the contract's inputSchema lists for pipeline, minus what the agent owns: no `platform` / `brand` / `chapters`
 (delivery is the agent's), no `aspect` / `width` / `fit` (the frame stays the subject's), no `overwrite` (a fresh directory per job), no `input` list of several files (one subject's current picture). Every
 value is checked before the process starts (the source and the user's files inside the allowed roots, the project a folder with a package.json, the
@@ -48,7 +51,7 @@ SUPPORTED_SKILL_VERSIONS = ("0.12.", "0.13.", "0.14.", "0.15.", "0.19.", "0.21."
                                               # top-level `determinism` block. Additive; the agent reads neither
 # the compositions that keep the source's clock (the agent's later steps and QA expect the length it planned); Jumpcut and Highlights cut the
 # picture (their length is known only after the render) and are not planned here
-COMPOSITIONS = ("Captioned", "PeakPulse", "Titled", "BeatMontage", "Karaoke", "Pip")
+COMPOSITIONS = ("Captioned", "PeakPulse", "Titled", "BeatMontage", "Karaoke", "Pip", "Emphasis")   # ADR-171: Emphasis (remotion-ffmpeg-skill 0.21.0 --words / --emphasis / --emphasis-auto) draws on the source's clock too
 LAYER_COMPOSITIONS = ("Captioned", "Karaoke", "Titled")   # ADR-175: the compositions of this list that `--layers` splits (the Skill adds Emphasis and KineticType, which are not planned here)
 CUTTING_COMPOSITIONS = ("Jumpcut", "Highlights")
 # the inputSchema keys the agent may send; not aspect / width / fit (they change the frame the agent's later steps plan on)
@@ -58,6 +61,14 @@ SENT = ("project", "comp", "captions", "options", "beats", "conform", "fast", "f
 OPTIONAL_SENT = ("layers",)
 LAYERS_SCHEMA = "remotion-ffmpeg-skill/layers@1"
 FILE_KEYS = ("captions", "options", "font_file")
+# ADR-171: the emphasis options (0.21.0). Not in SENT: an older Skill has none of them, so they are checked against the live contract when they are used.
+#   words / emphasis        -- the user's files; words_data / emphasis_data -- the same, as the agent's own lists (written as a file in the step's folder)
+#   emphasis_auto           -- "numbers", "names" or "numbers,names": the captions' own numbers and capitalised / katakana names
+EMPHASIS_ARGS = ("words", "emphasis", "emphasis_auto", "words_data", "emphasis_data")
+EMPHASIS_FILE_KEYS = ("words", "emphasis")
+EMPHASIS_AUTO = ("numbers", "names")
+EMPHASIS_STYLES = ("pop", "color", "box")
+MAX_WORDS = 20000
 # the contract's failure kinds (conventions.errors) → the agent's recovery class
 ERROR_CLASSES: Dict[str, str] = {"input": "INVALID_ARGS", "missing_tool": "TOOL_MISSING", "timeout": "TIMEOUT", "failed": "SKILL_ERROR"}
 AGENT_ERRORS: Dict[str, str] = {"INVALID_REQUEST": "INVALID_ARGS", "INVALID_OUTPUT": "SKILL_ERROR", "TIMEOUT": "TIMEOUT"}
@@ -286,9 +297,9 @@ class RemotionAdapter(ToolAdapter):
             raise ToolError(f"{SKILL_ID} adapter does not support {op.tool}")
         if "blank" in args:   # ADR-152: a production with no source media
             return self._build_blank(args, paths, timeout)
-        unknown = sorted(k for k in args if k not in SENT + OPTIONAL_SENT + ("input", "output"))
+        unknown = sorted(k for k in args if k not in SENT + OPTIONAL_SENT + EMPHASIS_ARGS + ("input", "output"))
         if unknown:
-            raise ToolError(f"unknown pipeline argument(s) {unknown} (the agent sends only {', '.join(SENT)}: delivery, brand and chapters are its own)")
+            raise ToolError(f"unknown pipeline argument(s) {unknown} (the agent sends only {', '.join(SENT + EMPHASIS_ARGS)}: delivery, brand and chapters are its own)")
         src = self._user_path(args.get("input"), "input", paths)
         comp = args.get("comp")
         if comp not in COMPOSITIONS:
@@ -318,6 +329,7 @@ class RemotionAdapter(ToolAdapter):
                     if k in OPTIONAL_SENT and k not in _pipeline_props(self.contract):
                         raise ToolError(f"the installed remotion-ffmpeg-skill ({self.version}) has no pipeline --{k}, which this step needs (0.19.0 or later)")
                     argv.append(f"--{k}")
+        inline = self._emphasis_argv(args, argv, os.path.dirname(out), paths, comp)
         t = max(1.0, min(86400.0, float(timeout or self.default_timeout)))
         argv += [f"--out-dir={os.path.dirname(out)}", "--json", f"--timeout={t:g}"]
         layers = None
@@ -325,7 +337,67 @@ class RemotionAdapter(ToolAdapter):
             if comp not in LAYER_COMPOSITIONS:
                 raise ToolError(f"layers: {comp} has no graphic groups to split ({', '.join(LAYER_COMPOSITIONS)} do)")
             layers = {"manifest": str(Path(out).with_suffix("")) + ".layers.json", "directory": str(Path(out).with_suffix("")) + ".layers"}   # where pipeline.py / render.py write them
-        return {"argv": argv, "output": out, "timeout": t, "comp": comp, "layers": layers}
+        return {"argv": argv, "output": out, "timeout": t, "comp": comp, "layers": layers, "inline_files": inline}
+
+    def _emphasis_argv(self, args: Dict[str, Any], argv: List[str], out_dir: str, paths: Dict[str, str], comp: str) -> Dict[str, str]:
+        """ADR-171: --words / --emphasis / --emphasis-auto (remotion-ffmpeg-skill 0.21.0), added to `argv`; returns {path: text} of the files the agent writes itself
+        (word timings and emphasised words it holds as lists), written by run() only when the step really runs. Every value is checked before a process starts: the
+        Skill's own refusals (an emphasised word that is not a whole, timed word of a caption cue) are kept as its own."""
+        given = [k for k in EMPHASIS_ARGS if args.get(k) is not None]
+        if not given and comp != "Emphasis":
+            return {}
+        props = as_dict(_pipeline_props(self.contract))
+        if any(k not in props for k in ("words", "emphasis", "emphasis_auto")):
+            raise ToolError(f"remotion-ffmpeg-skill {self.version} has no --words / --emphasis / --emphasis-auto (0.21 and later)")
+        if comp != "Emphasis":
+            raise ToolError(f"{', '.join(given)}: only the Emphasis composition draws emphasised words (comp is {comp})")
+        if (args.get("words") is None) == (args.get("words_data") is None):
+            raise ToolError("Emphasis needs the word timings: exactly one of words (a file) or words_data (a list)")
+        if args.get("emphasis") is not None and args.get("emphasis_data") is not None:
+            raise ToolError("give emphasis (a file) or emphasis_data (a list), not both")
+        if args.get("emphasis") is None and args.get("emphasis_data") is None and args.get("emphasis_auto") is None:
+            raise ToolError("Emphasis needs the words to emphasise (emphasis / emphasis_data) or the kinds to find in the captions (emphasis_auto)")
+        inline: Dict[str, str] = {}
+        if args.get("words") is not None:
+            argv.append(f"--words={self._user_path(args['words'], 'words', paths)}")
+        else:
+            wd = args["words_data"]
+            if not isinstance(wd, list) or not wd or len(wd) > MAX_WORDS:
+                raise ToolError(f"words_data must be a list of 1 to {MAX_WORDS} timed words")
+            prev = -1.0
+            for i, w in enumerate(wd):
+                ok = (isinstance(w, dict) and set(w) <= {"text", "start", "end"} and isinstance(w.get("text"), str) and w["text"].strip() and "\x00" not in w["text"]
+                      and all(isinstance(w.get(k), (int, float)) and not isinstance(w.get(k), bool) for k in ("start", "end")))
+                if not ok or not 0 <= float(w["start"]) < float(w["end"]) or float(w["start"]) < prev:
+                    raise ToolError(f"words_data[{i}] must be {{text, start, end}} in seconds, in time order, ending after it starts")
+                prev = float(w["start"])
+            path = os.path.join(out_dir, "emphasis.words.json")
+            inline[path] = json.dumps([{"text": w["text"], "start": round(float(w["start"]), 3), "end": round(float(w["end"]), 3)} for w in wd], ensure_ascii=False)
+            argv.append(f"--words={path}")
+        if args.get("emphasis") is not None:
+            argv.append(f"--emphasis={self._user_path(args['emphasis'], 'emphasis', paths)}")
+        elif args.get("emphasis_data") is not None:
+            ed = args["emphasis_data"]
+            if not isinstance(ed, list) or not ed or len(ed) > 500:
+                raise ToolError("emphasis_data must be a list of 1 to 500 words")
+            for i, e in enumerate(ed):
+                if isinstance(e, str):
+                    if not e.strip():
+                        raise ToolError(f"emphasis_data[{i}] is empty")
+                    continue
+                if (not isinstance(e, dict) or set(e) - {"text", "at", "style"} or not isinstance(e.get("text"), str) or not e["text"].strip()
+                        or (e.get("at") is not None and (isinstance(e["at"], bool) or not isinstance(e["at"], (int, float))))
+                        or (e.get("style") is not None and e["style"] not in EMPHASIS_STYLES)):
+                    raise ToolError(f"emphasis_data[{i}] must be a word or {{text, at?, style? ({', '.join(EMPHASIS_STYLES)})}}")
+            path = os.path.join(out_dir, "emphasis.words-to-emphasise.json")
+            inline[path] = json.dumps(ed, ensure_ascii=False)
+            argv.append(f"--emphasis={path}")
+        if args.get("emphasis_auto") is not None:
+            kinds = [k.strip() for k in str(args["emphasis_auto"]).split(",") if k.strip()]
+            if not kinds or any(k not in EMPHASIS_AUTO for k in kinds) or len(set(kinds)) != len(kinds):
+                raise ToolError(f"emphasis_auto must be {' and / or '.join(EMPHASIS_AUTO)} (comma-separated), got {args['emphasis_auto']!r}")
+            argv.append(f"--emphasis-auto={','.join(kinds)}")
+        return inline
 
     def _build_blank(self, args: Dict[str, Any], paths: Dict[str, str], timeout: Optional[float]) -> Dict[str, Any]:
         b = args.get("blank")
@@ -444,6 +516,8 @@ class RemotionAdapter(ToolAdapter):
             return ToolResult(op.id, op.tool, True, 0, None, {"skill": {"id": SKILL_ID, "version": self.version}, "status": "dry_run", "commands": [command]},
                               [command], "", round(time.time() - t0, 3), attempt, True)
         Path(b["output"]).parent.mkdir(parents=True, exist_ok=True)
+        for path, text in (b.get("inline_files") or {}).items():   # ADR-171: the agent's own word lists, in the step's folder
+            Path(path).write_text(text, encoding="utf-8")
         code, out, err = self._call("pipeline", b["argv"], b["timeout"] * 3 + PROCESS_MARGIN)   # measure + draw, each within its own --timeout
         tail = "\n".join(err.strip().splitlines()[-12:])
         if code == 124:

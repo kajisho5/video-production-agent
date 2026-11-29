@@ -85,7 +85,7 @@ STEP_PARAMETERS = {"silence_cleanup": ("asset", "keep", "removed", "accurate"),
                    # ADR-095: the document artifacts-skill verifies (by name; the path is in qa.documents)
                    "document_verify": ("document", "name", "preset"),
                    # ADR-152: with no source media the same skill draws the copy from nothing (`blank`: the length, the frame size, the style, the cue count)
-                   "measured_motion": ("asset", "comp", "project", "captions", "options", "font_file", "beats", "conform", "fast", "layers", "engine", "duration", "aspect", "width", "height", "size",
+                   "measured_motion": ("asset", "comp", "project", "captions", "options", "font_file", "words", "emphasis", "emphasis_auto", "words_data", "emphasis_data", "beats", "conform", "fast", "layers", "engine", "duration", "aspect", "width", "height", "size",
                                        "style", "codec", "loop", "alpha", "cards", "music", "music_seconds", "expected"),
                    # ADR-114: the motion.layer clip hyperframes-skill renders (template + values, or the user's scene request by name; segments; ProRes)
                    "html_scene_layer": ("asset", "codec", "template", "values", "font", "request", "segments", "workers"),

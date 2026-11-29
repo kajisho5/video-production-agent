@@ -38,6 +38,7 @@ SECONDS = {
     "MicrophonesRealTests": 40, "TranscriptChaptersRealTests": 180, "ShortsSetRealTests": 820, "ProgressRealTests": 110, "FreezeReverseRealTests": 90, "RetakesRealTests": 60,
     "MicrophonesRealTests": 40, "TranscriptChaptersRealTests": 180, "ShortsSetRealTests": 820, "ProgressRealTests": 110, "FreezeReverseRealTests": 90, "YoutubePassRealTests": 40,
     "MicrophonesRealTests": 40, "TranscriptChaptersRealTests": 180, "ShortsSetRealTests": 820, "ProgressRealTests": 110, "FreezeReverseRealTests": 90, "DeliveryPresetsRealTests": 60,
+    "MixAtRealTests": 8, "EmphasisRealTests": 1,   # ADR-171: MIX_AT on the real audio-production-skill; the Remotion render skips in CI (no npm install)
 }
 DEFAULT_SECONDS = 60
 

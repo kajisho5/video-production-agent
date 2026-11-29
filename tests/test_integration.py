@@ -5248,3 +5248,107 @@ class DeliveryPresetsRealTests(unittest.TestCase):
         self.assertEqual((v["width"], v["height"]), (1080, 1920)); self.assertEqual((sq["width"], sq["height"]), (1080, 1080))
         for p in (am, im):
             self.assertEqual((p["nb_read_frames"], p["r_frame_rate"]), ("120", "30000/1001"))
+
+
+class EmphasisRealTests(unittest.TestCase):
+    """ADR-171 (roadmap step 27, emphasis captions) on the real ffmpeg-skill and the real remotion-ffmpeg-skill 0.21.0 with an installed Remotion project
+    (VIDEO_AGENT_REMOTION_DIR and VIDEO_AGENT_REMOTION_PROJECT; CI has no npm install, so it skips there). The speech recogniser is the fake process reading sidecar
+    words (this machine has no ASR model); the trim, the word mapping, the render and the Skill's own verification are real. Measured: the delivered length, and
+    the emphasised words the Skill placed (numbers and names of the captions) at times inside the delivered picture and equal to the words' mapped times."""
+
+    WORDS = [[3.2, 3.4, "I"], [3.4, 3.8, " paid"], [3.8, 4.4, " 300"], [4.4, 4.9, " dollars"], [4.9, 5.1, " to"], [5.1, 5.8, " Tokyo"],
+             [6.5, 6.8, " last"], [6.8, 7.3, " week"], [7.3, 7.5, " and"], [7.5, 8.0, " saved"], [8.0, 8.6, " 20"], [8.6, 9.4, " percent"]]
+    SEGMENTS = [[3.2, 6.0, "I paid 300 dollars to Tokyo"], [6.5, 9.5, "last week and saved 20 percent"]]
+
+    def test_the_pass_draws_the_numbers_and_names_at_the_times_they_are_said(self):
+        from video_agent.tools.remotion import locate_remotion
+        from video_agent.tools.router import ToolRouter
+        from video_agent.tools.transcription import TranscriptionAdapter, TranscriptionSkill
+        from video_agent.capabilities.resolver import Capability
+        project = os.environ.get("VIDEO_AGENT_REMOTION_PROJECT")
+        if not (locate_remotion() and project and os.path.isfile(os.path.join(project, "node_modules", "remotion", "package.json"))):
+            self.skipTest("needs VIDEO_AGENT_REMOTION_DIR and VIDEO_AGENT_REMOTION_PROJECT (a project with npm install run)")
+        if not (shutil.which("ffmpeg") and locate_ffmpeg_skill()):
+            self.skipTest("needs ffmpeg and ffmpeg-skill")
+        tmp = os.path.realpath(tmp_dir(self, prefix="va_emph_"))
+        src = str(Path(tmp) / "src" / "clip.mp4")
+        Path(src).parent.mkdir(parents=True)
+        make_media(src)
+        Path(src + ".segments.json").write_text(json.dumps(self.SEGMENTS), encoding="utf-8")
+        Path(src + ".words.json").write_text(json.dumps(self.WORDS), encoding="utf-8")
+        fake = [sys.executable, str(Path(__file__).resolve().parent / "fake_transcription.py")]
+
+        class _Svc(Service):
+            def adapter(self, allowed_inputs=None):
+                r = super().adapter(allowed_inputs)
+                ts = TranscriptionAdapter(TranscriptionSkill(fake, None, {}), workspace=str(Path(self.workspace) / "cache" / "transcription"))
+                return self._sync_packages(ToolRouter([ts] + [a for a in r.adapters if a.name != "transcription"]))
+        svc = _Svc(workspace=str(Path(tmp) / "ws"), offline=True)
+        real = svc.caps
+
+        class _Caps:
+            def resolve(self, refresh=False):
+                caps = dict(real.resolve(refresh))
+                caps["transcription"] = Capability("transcription", "AVAILABLE", "fake recogniser (sidecar transcripts)", {})
+                return caps
+        svc.caps = _Caps()
+        ir = svc.plan([src], "youtube", request_text="YouTube風の編集でお願いします", user_requirements={"remotion.project": project}, params={"language": "en"}, hash_sources=False)
+        self.assertEqual(svc.validate(ir).errors, [])
+        dec = next(x for x in ir.doc["decisions"] if x["subject"] == "edit.youtube_pass")
+        self.assertEqual({p["part"]: p["status"] for p in dec["params"]["parts"]}["emphasis_captions"], "planned", dec["reason"])
+        keep = next(op for op in ir.doc["video"]["operations"] if op["type"] == "video.trim")["keep"]
+        path = str(Path(svc.workspace) / "plans" / "clip.project.json")
+        save_ir(ir, path)
+        out = svc.render(load_ir(path), path, approve=["all"])
+        self.assertIn(out["status"], ("COMPLETED", "REVIEW"), out.get("execution", {}).get("failed_op"))
+        rf = next(r for r in out["execution"]["results"] if r["tool"] == "remotion-ffmpeg-skill/pipeline")
+        self.assertTrue(rf["ok"] and rf["data"]["verified"], rf)
+        tl = next(Path(rf["output"]).parent.glob("*timeline.json"))
+        emphasis = json.loads(tl.read_text(encoding="utf-8"))["emphasis"]
+        (art,) = [a for a in out["artifacts"] if a["logical_name"].endswith("_delivery_youtube")]
+        dur = float(json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "json", art["path"]], capture_output=True, text=True,
+                                              check=True).stdout)["format"]["duration"])
+        shift = keep[0][0]
+        got = [(e["text"], e["start"], e["end"], e["by"]) for e in emphasis]
+        print(f"emphasis: kept {keep}, delivered {dur:.3f} s, source words shifted by {shift:.3f} s, emphasised {got}")
+        self.assertEqual([g[0] for g in got], ["300", "Tokyo", "20"])
+        for (text, start, end, _), want in zip(got, ([3.8, 4.4], [5.1, 5.8], [8.0, 8.6])):
+            self.assertAlmostEqual(start, want[0] - shift, delta=0.01); self.assertAlmostEqual(end, want[1] - shift, delta=0.01)
+            self.assertTrue(0 <= start < end <= dur, (text, start, end, dur))
+
+
+@unittest.skipUnless(shutil.which("ffmpeg") and locate_ffmpeg_skill(), "needs ffmpeg and ffmpeg-skill")
+class MixAtRealTests(unittest.TestCase):
+    """ADR-171: audio-production-skill 1.6.0 MIX_AT through the agent's adapter (lowered from the pinned contract): three 0.4 s effects placed at 1.5, 5.0 and
+    7.2 s on an 8 s programme. Measured with silencedetect on the result: each effect starts at its time (within 5 ms) and the programme's length is kept. This is
+    what the YouTube pass's sound effects would be placed with; it is not planned there (the cue sheet and the mux are not in the agent, ADR-171)."""
+
+    def test_effects_start_at_their_times_and_the_length_is_kept(self):
+        import re
+        from video_agent.models import Operation
+        from video_agent.tools.audio_production import AudioProductionAdapter, locate_audio_production
+        ap = locate_audio_production()
+        if not ap:
+            self.skipTest("needs an audio-production-skill checkout (VIDEO_AGENT_AUDIO_PRODUCTION_DIR); CI clones it")
+        tmp = os.path.realpath(tmp_dir(self, prefix="va_mixat_"))
+        src = Path(tmp) / "src"; src.mkdir()
+        ff = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error"]
+        subprocess.run(ff + ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-t", "8", str(src / "prog.wav")], check=True)
+        subprocess.run(ff + ["-f", "lavfi", "-i", "sine=f=1000:d=0.4:r=48000", str(src / "cue.wav")], check=True)
+        ad = AudioProductionAdapter(ap, workspace=tmp, allowed_inputs=[str(src)], ffmpeg_skill_dir=str(locate_ffmpeg_skill().root))
+        if ad.operation_status(ad.doctor()).get("MIX_AT") != "supported":
+            self.skipTest(f"audio-production-skill {ad.version} has no MIX_AT (1.6.0+)")
+        out = Path(tmp) / "ops" / "out" / "mixat.wav"
+        out.parent.mkdir(parents=True)
+        starts = [0, 1.5, 5.0, 7.2]
+        paths = {"prog": str(src / "prog.wav"), "cue": str(src / "cue.wav"), "out": str(out)}
+        args = {"operation": "MIX_AT", "inputs": ["prog", "cue", "cue", "cue"], "output": "out", "starts": starts, "levels": [{"gain_db": 0}] + [{"gain_db": -6}] * 3}
+        res = ad.run(Operation(id="o1", tool=next(iter(ad.tools)), args=args, inputs=["prog", "cue"], outputs=["out"], kind="transform"), paths)
+        self.assertTrue(res.ok, res.data)
+        log = subprocess.run(["ffmpeg", "-hide_banner", "-i", str(out), "-af", "silencedetect=n=-50dB:d=0.1", "-f", "null", "-"], capture_output=True, text=True).stderr
+        ends = [float(x) for x in re.findall(r"silence_end: ([\d.]+)", log)]   # a silence ends where an effect starts
+        dur = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(out)], capture_output=True, text=True).stdout)
+        print(f"MIX_AT: effects start at {ends[:3]} (asked {starts[1:]}), length {dur:.3f} s of 8")
+        for got, want in zip(ends, starts[1:]):
+            self.assertAlmostEqual(got, want, delta=0.005)
+        self.assertAlmostEqual(dur, 8.0, delta=0.01)

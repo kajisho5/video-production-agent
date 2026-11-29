@@ -797,7 +797,7 @@ class Service:
         entity_project / use_entities (ADR-128): the entity memory's project store (default: the channel) on top of the global one, and whether
         the plan applies it; what it applied is recorded in request.args.entities and shown in the plan summary."""
         explicit = dict(user_requirements or {})
-        _check_requirement_keys(explicit)
+        _check_requirement_keys(explicit if explicit.get(ytp_task.KEY) is not None or not ytp_task.PHRASE.search(request_text or "") else dict(explicit, **{ytp_task.KEY: True}))   # ADR-171: the pass's phrase counts
         self._check_provider_requirements(explicit)
         if mic_task.requested(explicit):   # ADR-134: recorded as used (absolute paths, ids, roles), so a revision reads the same microphones from anywhere
             explicit[mic_task.MICS_KEY] = mic_task.parse_microphones(explicit[mic_task.MICS_KEY])
@@ -852,6 +852,10 @@ class Service:
         if semantic_task.requested(user_requirements or {}) or edit_view_task.requested(user_requirements or {}):
             # ADR-142: the AI names off-topic / repeated / flubbed words by their number in a transcript with word timings, measured for the requirement
             # ADR-143: the view packs a transcript with word timings (the numbering the AI names cuts by); shots / speech regions / speaker turns are in it only when measured
+            kinds = list(kinds or []) + ([] if "transcript" in (kinds or []) else ["transcript"])
+            params = dict(params or {}, word_timestamps=True)
+        if (user_requirements or {}).get("remotion.words") == "transcript" or ytp_task.wants_emphasis(user_requirements or {}, request_text or ""):
+            # ADR-171: Emphasis draws each word at the time the speech engine measured it: a transcript with word timestamps, measured for the requirement
             kinds = list(kinds or []) + ([] if "transcript" in (kinds or []) else ["transcript"])
             params = dict(params or {}, word_timestamps=True)
         if _filler_removal_requested(user_requirements or {}):
@@ -1729,7 +1733,7 @@ class Service:
         images += [t["logo"]["image"] for op in plan.get("graphics_ops") or [] if isinstance(op.get("batch"), dict) for t in op["batch"]["targets"] if t.get("logo")]
         images += [f for op in plan.get("speech_ops") or [] for f in dub_user_files(op)]   # ADR-085: the user's cues / reference voice / consent record
         images += [plan["qc"]["reference"]["path"]] if ((plan.get("qc") or {}).get("enabled") and (plan["qc"].get("reference") or {}).get("path")) else []   # ADR-058: the QC master
-        images += [op[k] for op in plan["video_ops"] if op.get("type") == "video.measured_motion" for k in ("captions", "options", "font_file") if op.get(k)]   # ADR-093
+        images += [op[k] for op in plan["video_ops"] if op.get("type") == "video.measured_motion" for k in ("captions", "options", "font_file", "words", "emphasis") if op.get(k)]   # ADR-093 / ADR-171
         images += [str(Path(op["project"]) / "package.json") for op in plan["video_ops"] if op.get("type") == "video.measured_motion"]
         images += [(m_.get("source") or {}).get("path") for a_ in d["assets"].values() for m_ in a_.get("microphones") or []
                    if (m_.get("source") or {}).get("kind") == "file"]   # ADR-134: the microphone files

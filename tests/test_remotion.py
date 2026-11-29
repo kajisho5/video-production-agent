@@ -128,8 +128,8 @@ class ContractTests(_Base):
         analyze = next(t for t in c["tools"] if t["name"] == "analyze")
         self.assertEqual((analyze["flags"]["emphasis"], analyze["flags"]["emphasis_auto"]), ("--emphasis", "--emphasis-auto"), "0.13.0's analyze options")
         self.assertIn("Emphasis", next(t for t in c["tools"] if t["name"] == "pipeline")["inputSchema"]["properties"]["comp"]["description"])
-        self.assertNotIn("Emphasis", COMPOSITIONS, "the Emphasis composition is pinned, not planned")
-        self.assertNotIn("emphasis", SENT)
+        self.assertIn("Emphasis", COMPOSITIONS, "ADR-171: the Emphasis composition is planned (0.21.0 pipeline --words / --emphasis / --emphasis-auto)")
+        self.assertNotIn("emphasis", SENT, "the emphasis options are checked against the live contract when used, not required of every Skill version")
 
     def test_locate_needs_the_scripts(self):
         sk = fake_checkout(self.tmp)
@@ -187,7 +187,7 @@ class RequirementTests(_Base):
         p = project(self.tmp)
         self.assertEqual(parse_remotion_requirements({"remotion.comp": "PeakPulse", "remotion.project": p, "remotion.beats": "true"}), {"comp": "PeakPulse", "project": p, "beats": True})
         for reqs, why in (({"remotion.project": p}, "not set"), ({"remotion.comp": "Jumpcut", "remotion.project": p}, "cuts the picture"),
-                          ({"remotion.comp": "Emphasis", "remotion.project": p}, "must be one of"),
+                          ({"remotion.comp": "Emphasis", "remotion.project": p}, "needs the word timings"), ({"remotion.comp": "Karaoke2", "remotion.project": p}, "must be one of"),
                           ({"remotion.comp": "Captioned", "remotion.project": self.tmp}, "package.json"), ({"remotion.comp": "Captioned", "remotion.project": p, "remotion.aspect": "9:16"}, "own frame"),
                           ({"remotion.comp": "Captioned", "remotion.project": p, "remotion.captions": "/nope.srt"}, "existing file"),
                           ({"remotion.comp": "Captioned", "remotion.project": p, "remotion.platform": "youtube"}, "unknown requirement key")):
