@@ -1324,6 +1324,18 @@ class Service:
         return {"rejected": done, "reason": reason, "by": who, "plan_version": ir.version, "cited_operations": len(ir.rejected_cited()),
                 "hint": "run `video-agent revise <project>` to produce the next plan version without the rejected operations"}
 
+    @staticmethod
+    def _recorded_requirement_values(old: Dict[str, Any]) -> Dict[str, Any]:
+        """The requirement values the plan was made with, as revise merges them: the recorded preferences, the brief's keys (none once its
+        reading is rejected), then the explicit keys."""
+        args = (old.get("request") or {}).get("args") or {}
+        brief_record = args.get("brief")
+        if brief_record and any(d["status"] == "REJECTED" and d["subject"] == brief_task.SUBJECT for d in old.get("decisions") or []):
+            brief_record = {**brief_record, "rejected": True}
+        recorded_prefs = args.get("preferences") or {}
+        pref_values = {k: (recorded_prefs.get("values") or {})[k] for k in recorded_prefs.get("applied") or [] if k in (recorded_prefs.get("values") or {})}
+        return {**pref_values, **brief_task.values_of(brief_record), **(args.get("requirements") or {})}
+
     def revise(self, ir: ProjectIR, ir_path: str, feedback: str = "", user_requirements: Optional[Dict[str, Any]] = None, who: Optional[str] = None,
                ai_recommendations: Optional[List[Dict[str, Any]]] = None, ai_model: str = "host-chat", editor_timeline: Optional[str] = None,
                editor_subject: Optional[str] = None, scope: Optional[str] = None, scope_by: Optional[str] = None, channel: Optional[str] = None) -> Dict[str, Any]:
@@ -1356,7 +1368,9 @@ class Service:
             raise ValueError("--scope belongs to feedback: give --feedback and / or --set")
         scope_fields = prefs_task.feedback_scope(scope, scope_by, ir.doc["project"].get("channel_id")) if (feedback or user_requirements) else {}
         old = json.loads(json.dumps(ir.doc))
-        _check_requirement_keys(user_requirements or {})
+        # how the new shorts.* / delivery.chapters.* keys go together is checked on the revision's effective keys: a refinement goes with the
+        # switch or count the plan already has (each value is still range-checked); a new plan still needs both
+        _check_requirement_keys(user_requirements or {}, base=self._recorded_requirement_values(old))
         self._check_provider_requirements(user_requirements or {})
         transcribe_task.check_revision((old["request"].get("args") or {}).get("requirements") or {}, user_requirements or {})   # ADR-113: recognition is the plan's
         fb_ids: List[str] = []
@@ -2747,15 +2761,16 @@ def _plan_error(cls: str, code: str, reason: str) -> Dict[str, Any]:
     return {"error_class": cls, "code": code, "recovery_class": None, "retry_helps": False, "fix": ERROR_CLASS_FIX[cls], "tool": None, "op": None, "reason": reason}
 
 
-def _check_requirement_keys(user_requirements: Dict[str, Any]) -> None:
-    """The --set gate shared by plan / revise / a brief's keys: a known prefix, not a dead key, then the per-key checks."""
+def _check_requirement_keys(user_requirements: Dict[str, Any], base: Optional[Dict[str, Any]] = None) -> None:
+    """The --set gate shared by plan / revise / a brief's keys: a known prefix, not a dead key, then the per-key checks. `base` (revise): the
+    requirement values the plan already has, under which the shorts.* and delivery.chapters.* keys are checked together."""
     if offload_task.has_offload_keys(user_requirements or {}):   # ADR-066: the offload of a card folder is its own plan
         raise ValueError(f"{', '.join(sorted(k for k in user_requirements if k.startswith(offload_task.PREFIX)))}: ingest.* keys plan the offload of a card folder; "
                          "give the card folder as the only input (plan the edit on the verified copies afterwards)")
     bad = [k for k in (user_requirements or {}) if not k.startswith(REQUIREMENT_PREFIXES) or k in DEAD_REQUIREMENT_KEYS]
     if bad:
         raise ValueError(f"unknown requirement key(s): {', '.join(bad)}; allowed prefixes: {', '.join(REQUIREMENT_PREFIXES)}")
-    _check_edit_requirements(user_requirements or {})
+    _check_edit_requirements(user_requirements or {}, base)
 
 
 _SWITCH_OR_AUTO = (True, False, "auto")
@@ -2783,7 +2798,7 @@ def _check_precision_conflict(reqs: Dict[str, Any]) -> None:
         raise ValueError(f"edit.segment_cache renders frame-precision cuts; edit.precision={reqs['edit.precision']} asks for another precision (give one of them)")
 
 
-def _check_edit_requirements(user_requirements: Dict[str, Any]) -> None:
+def _check_edit_requirements(user_requirements: Dict[str, Any], base: Optional[Dict[str, Any]] = None) -> None:
     """Explicit `edit.*` requirements are range-checked before any analysis runs (an invalid value is a planning error, not a
     guess and not something a later stage corrects). A key matching one of these 7 namespaces but recognised by neither the
     switch vocabulary nor the policy-default vocabulary above is refused here too -- silently doing nothing is worse than an
@@ -2817,8 +2832,8 @@ def _check_edit_requirements(user_requirements: Dict[str, Any]) -> None:
     check_dub_keys(user_requirements)   # ADR-085: dub.* keys known, files present, in the contract's limits, reference only with its consent record
     check_speaker_keys(user_requirements)   # ADR-086: speakers.* keys known, counts as diarization-skill checks them
     measurements_task.check_measurement_keys(user_requirements)   # roadmap step 33: text.* / shots.* / speech_regions.* known, in range, refinements with their switch
-    shorts_task.check_keys(user_requirements)   # ADR-138: shorts.* known, a count, a platform with a vertical preset, lengths in range
-    chapters_task.check_keys(user_requirements)   # ADR-137: delivery.chapters / its minimum, a switch, in range
+    shorts_task.check_keys(user_requirements, base)   # ADR-138: shorts.* known, a count, a platform with a vertical preset, lengths in range
+    chapters_task.check_keys(user_requirements, base)   # ADR-137: delivery.chapters / its minimum, a switch, in range
     check_publish_keys(user_requirements)   # ADR-087: publish.* keys known, an implemented platform, the fields / privacy it takes
     check_slide_keys(user_requirements)   # ADR-091: slides.* keys known, in range, the deck an existing file of a type slide-sync imports
     check_document_keys(user_requirements)   # ADR-095: document.verify an existing non-caption file, the preset one of artifacts-skill's names
