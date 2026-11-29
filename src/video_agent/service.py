@@ -105,6 +105,7 @@ from .agent.takes import AI_INTENT as TAKE_AI_INTENT, BEAT_KIND, REQUIREMENT_KEY
 from .agent import transcript_edit as transcript_edit_task
 from .agent import chapters as chapters_task
 from .agent import shorts as shorts_task
+from .agent import semantic_delete as semantic_task
 from .agent import word_cut as word_cut_task
 from .agent.subtitles import REQUIREMENT_KEYS as _SUBTITLE_REQUIREMENT_KEYS
 from .agent.subtitles import parse_subtitle_requirements
@@ -616,6 +617,10 @@ class Service:
             # ADR-109: the AI names words to keep / cut by their number in a transcript with word timings, measured for the requirement
             kinds = list(kinds or []) + ([] if "transcript" in (kinds or []) else ["transcript"])
             params = dict(params or {}, word_timestamps=True)
+        if semantic_task.requested(user_requirements or {}):
+            # ADR-142: the AI names off-topic / repeated / flubbed words by their number in a transcript with word timings, measured for the requirement
+            kinds = list(kinds or []) + ([] if "transcript" in (kinds or []) else ["transcript"])
+            params = dict(params or {}, word_timestamps=True)
         if _filler_removal_requested(user_requirements or {}):
             # ADR-072: filler words are removed at recognised word timings: a transcript with word timestamps, chosen by the system for the requirement
             kinds = list(kinds or []) + ([] if "transcript" in (kinds or []) else ["transcript"])
@@ -1096,11 +1101,15 @@ class Service:
         inferences += self._ai_inferences(analysis, rules, prior_ai, request_text=request.raw, intent=intent.primary,
                                           extra_intents=([TAKE_AI_INTENT] if parse_takes_requirements(rm) is not None else [])
                                           + ([word_cut_task.AI_INTENT] if word_cut_task.parse_word_cut_requirements(rm) is not None else [])
+                                          + ([semantic_task.AI_INTENT] if semantic_task.parse_semantic_requirements(rm) is not None else [])
                                           + ([chapters_task.AI_INTENT] if chapters_task.parse_chapter_requirements(rm) is not None else [])
                                           + ([shorts_task.AI_INTENT] if shorts_task.parse_shorts_requirements(rm) is not None else []),
                                           # ADR-109: the numbered words the AI names ranges of (indices and text, never times to write back)
                                           # ADR-137: the numbered segments the AI names chapter starts by
                                           extra_context={**(word_cut_task.ai_context(analysis) if word_cut_task.parse_word_cut_requirements(rm) is not None else {}),
+                                                         # ADR-142: the sentences and numbered words the AI names off-topic / repeated / flubbed cuts of
+                                                         **(semantic_task.ai_context(analysis, (semantic_task.parse_semantic_requirements(rm) or {}).get("kinds") or semantic_task.KINDS)
+                                                            if semantic_task.parse_semantic_requirements(rm) is not None else {}),
                                                          **(chapters_task.ai_context(analysis, (chapters_task.parse_chapter_requirements(rm) or {}).get("min_seconds"))
                                                             if chapters_task.parse_chapter_requirements(rm) is not None else {}),
                                                          # ADR-138: the numbered segments (with their ends) the AI names clips by, and the highlight signals
@@ -1111,10 +1120,11 @@ class Service:
                            mic_track_ok=self._mic_track_ok(router, tools) if mic_task.TRACKS_KEY in rm else None)
         dropped: List[Dict[str, Any]] = []
         if suppressed:
-            keys = {(s["subject"], s.get("asset_id"), s.get("candidate")) for s in suppressed}   # ADR-160: a retake candidate is rejected one by one
+            keys = {(s["subject"], s.get("asset_id"), s.get("key")) for s in suppressed}
             keep = []
             for dcs in decisions:
-                if (dcs.subject, dcs.params.get("asset_id"), dcs.params.get("candidate")) in keys:
+                # ADR-142: one decision per cut of a source (suppress_key); ADR-160: one per retake candidate (candidate): a rejected one is that one
+                if (dcs.subject, dcs.params.get("asset_id"), dcs.params.get("suppress_key") or dcs.params.get("candidate")) in keys:
                     dropped.append({"subject": dcs.subject, "asset_id": dcs.params.get("asset_id"), "decision": dcs.decision})
                 else:
                     keep.append(dcs)
@@ -1420,7 +1430,8 @@ class Service:
         if editor_obs is not None:
             analysis.observations.append(editor_obs)
         rejected = [d for d in old["decisions"] if d["status"] == "REJECTED"]
-        suppressed = [{"subject": d["subject"], "asset_id": (d.get("params") or {}).get("asset_id"), "candidate": (d.get("params") or {}).get("candidate")} for d in rejected]
+        suppressed = [{"subject": d["subject"], "asset_id": (d.get("params") or {}).get("asset_id"),
+                       "key": (d.get("params") or {}).get("suppress_key") or (d.get("params") or {}).get("candidate")} for d in rejected]
         request = Request(raw=raw, received_at=old["request"]["received_at"], channel=old["request"]["channel"],
                           args={**(old["request"].get("args") or {}), "requirements": prev_req, "revised_at": now_iso(), **({"brief": brief_record} if brief_record else {}),
                                 **({"entities": ent_rec} if ent_rec is not None else {})})
@@ -2734,6 +2745,7 @@ _SWITCH_REQUIREMENT_KEYS = frozenset(   # surface (1): what a request asks for
     | set(QC_REFERENCE_KEYS)   # ADR-058: qc.reference_video / qc.reference_metrics / qc.min_*
     | set(_TAKES_REQUIREMENT_KEYS)
     | set(word_cut_task.REQUIREMENT_KEYS)   # ADR-109: edit.word_cut and its pre / post roll
+    | set(semantic_task.REQUIREMENT_KEYS)   # ADR-142: edit.semantic_delete and its kinds / protected terms / the user's instruction
     | set(_FACE_REQUIREMENT_KEYS)   # ADR-090: edit.redact_faces and its refinements
     | set(mic_task.REQUIREMENT_KEYS)   # ADR-134: audio.microphones, audio.automix(.*), audio.language_tracks(.*)
 )
@@ -2749,7 +2761,7 @@ _FINISHING_REQUIREMENT_KEYS = _SWITCH_REQUIREMENT_KEYS | _POLICY_DEFAULT_KEYS | 
 _PATH_REQUIREMENT_KEYS = frozenset(set(_THUMBNAIL_PATH_KEYS) | {"edit.overlay", "edit.image_insert", "color.lut", "motion.image", "motion.video", "qc.reference_video",
                                     "edit.concat.stinger", "edit.condense", "edit.retakes", "edit.transcript_edit", "edit.selects", "edit.ai_generated", "motion.layer", "motion.themes",
                                     "subtitle.fonts_dir", "edit.takes.script"} | set(mic_task.PATH_KEYS) | {mic_task.PRESET_KEY})   # ADR-107: the fonts directory   # ADR-102: the layer clip, the theme files   # ADR-099: the stinger, the proposals file, the declared inputs
-BRIEF_REQUIREMENT_KEYS = frozenset((_SWITCH_REQUIREMENT_KEYS - _PATH_REQUIREMENT_KEYS) | {TIMELINE_KEY} | set(chapters_task.REQUIREMENT_KEYS))   # ADR-137: chapters
+BRIEF_REQUIREMENT_KEYS = frozenset((_SWITCH_REQUIREMENT_KEYS - _PATH_REQUIREMENT_KEYS - {semantic_task.EXPLICIT_KEY}) | {TIMELINE_KEY} | set(chapters_task.REQUIREMENT_KEYS))   # ADR-137: chapters; ADR-142: a brief never gives the instruction to remove words
 
 
 def _checkout_root(skill: Any) -> Optional[str]:
@@ -2826,6 +2838,7 @@ def _check_edit_requirements(user_requirements: Dict[str, Any], base: Optional[D
     qc_checks_task.check_qc_check_values(user_requirements)   # ADR-112: qc.stinger / qc.loop_seam.* each in range (how they go together: on the effective keys)
     parse_takes_requirements(rm)   # ADR-053: edit.takes / its refinements, range-checked before any analysis runs
     word_cut_task.parse_word_cut_requirements(rm)   # ADR-109: edit.word_cut / its rolls, range-checked before any analysis runs
+    semantic_task.parse_semantic_requirements(rm)   # ADR-142: edit.semantic_delete / its kinds, terms and instruction; not together with edit.word_cut
     check_job_keys(user_requirements)   # ADR-057: job.<skill> names a declared ecosystem job and is a plain switch
     check_nle_keys(user_requirements)   # ADR-089: delivery.nle export | conform, formats from the nle-bridge contract
     check_voice_keys(user_requirements)   # ADR-073: voice.* keys known, in range, with audio.production (and audio.mix for bleed reduction)
