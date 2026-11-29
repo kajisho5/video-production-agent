@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import re
 import time
@@ -41,6 +42,7 @@ from .locate import AudioProductionSkill, locate_audio_production
 from .lowering import OPERATION_ID, OUTPUT_ID, TOOL_ID, Lowering
 
 SKILL_ID = "audio-production"
+MIX_AT_MAX_EFFECTS = 7   # MIX_AT takes 2..8 inputs: the programme and up to seven effects (ADR-177)
 PREFIX = SKILL_ID + "/"
 CONTRACT_SCHEMA = "audio-production/contract@1"
 REQUEST_SCHEMA = "audio-production/request@1"
@@ -412,6 +414,8 @@ class AudioProductionAdapter(ToolAdapter):
         """Returns {"request", "workspace" (the operation's own directory), "allowed_inputs", "output" (the agent's path spelling), "inputs", "type"}."""
         if tool not in self.tools:
             raise ToolError(f"audio-production: unsupported tool {tool} (contract tool: {sorted(self.tools)})")
+        if "cue_sheet" in args:
+            args = self.expand_cue_sheet(args, paths)
         out_ref = args.get("output")
         if not isinstance(out_ref, str) or not out_ref:
             raise ToolError("audio-production: an output reference is required (this Skill always writes media)")
@@ -432,6 +436,47 @@ class AudioProductionAdapter(ToolAdapter):
         req["options"]["timeout"] = max(1, min(86400, int(timeout or self.default_timeout)))
         roots = [r for r in list(self.allowed_inputs) + ([self.workspace] if self.workspace else []) if os.path.isdir(r)]
         return {"request": req, "workspace": ws, "allowed_inputs": roots, "output": out_abs, "inputs": in_paths, "type": t}
+
+    def expand_cue_sheet(self, args: Dict[str, Any], paths: Dict[str, str]) -> Dict[str, Any]:
+        """ADR-177: a MIX_AT whose effects are a sound-design cue sheet (`cue_sheet`: the sheet's artifact id; `input`: the programme). The cue sheet is read when the step
+        runs (which cues survive its spacing rule is its own result): every cue's file (copied beside the sheet by the sfx-cues step) becomes one more input at the cue's
+        `start`, with the cue's `gain_db`. Nothing is moved, trimmed or dropped here: a cue that needs a `file_offset`, or more cues than MIX_AT's 8 inputs allow, is
+        refused by name."""
+        if args.get("operation") != "MIX_AT" or not isinstance(args.get("input"), str) or isinstance(args.get("inputs"), list):
+            raise ToolError("audio-production: cue_sheet belongs to a MIX_AT with one `input` (the programme)")
+        ref = args["cue_sheet"]
+        self._check_raw(paths.get(ref, ref), "cue sheet")
+        sheet_path = os.path.realpath(os.path.abspath(paths.get(ref, ref)))
+        roots = list(self.allowed_inputs) + ([self.workspace] if self.workspace else [])
+        if roots and not any(_within(r, sheet_path) for r in roots):
+            raise ToolError(f"audio-production: the cue sheet is outside the allowed input roots: {os.path.basename(sheet_path)}")
+        try:
+            sheet = json.loads(Path(sheet_path).read_text(encoding="utf-8"))
+        except (OSError, ValueError) as e:
+            raise ToolError(f"audio-production: the cue sheet cannot be read ({os.path.basename(sheet_path)}): {e}")
+        cues = sheet.get("cues") if isinstance(sheet, dict) and sheet.get("schema") == "sound-design/sfx-cues@1" else None
+        if not isinstance(cues, list) or not cues:
+            raise ToolError("audio-production: the cue sheet is not a sound-design/sfx-cues@1 document with at least one cue")
+        if len(cues) > MIX_AT_MAX_EFFECTS:
+            raise ToolError(f"audio-production: the cue sheet has {len(cues)} cues; MIX_AT places at most {MIX_AT_MAX_EFFECTS} effects per call (8 inputs with the programme)")
+        files_dir = os.path.join(os.path.dirname(sheet_path), "files")
+        inputs, starts, levels = [str(args["input"])], [0.0], [{"gain_db": 0}]
+        for i, c in enumerate(cues):
+            c = _as_dict(c)
+            rel, start, gain = c.get("file"), c.get("start"), c.get("gain_db")
+            if not isinstance(rel, str) or not rel or os.path.isabs(rel) or ".." in rel.replace("\\", "/").split("/"):
+                raise ToolError(f"audio-production: cue {i} names no file inside the library")
+            if isinstance(start, bool) or not isinstance(start, (int, float)) or not math.isfinite(start) or start < 0 or isinstance(gain, bool) or not isinstance(gain, (int, float)) \
+                    or not math.isfinite(gain):
+                raise ToolError(f"audio-production: cue {i} has no usable start / gain_db (start {start!r}, gain_db {gain!r})")
+            if float(c.get("file_offset") or 0) > 0:
+                raise ToolError(f"audio-production: cue {i} starts {c.get('file_offset')} s into its file (file_offset): MIX_AT places whole files, trim the effect first; the cue is not moved")
+            inputs.append(os.path.join(files_dir, rel))
+            starts.append(round(float(start), 6))
+            levels.append({"gain_db": round(float(gain), 3)})
+        out = {k: v for k, v in args.items() if k not in ("cue_sheet", "input")}
+        out.update(inputs=inputs, starts=starts, levels=levels)
+        return out
 
     def _argv(self, b: Dict[str, Any], dry_run: bool, timeout: Optional[float]) -> List[str]:
         return (["plan" if dry_run else "run", "-", "--json", "--workspace", b["workspace"]] + [x for r in b["allowed_inputs"] for x in ("--allowed-input", r)]

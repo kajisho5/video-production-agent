@@ -125,6 +125,44 @@ def _generate(argv) -> int:
     return 0
 
 
+def _sfx_cues(argv) -> int:
+    """ADR-177: `sfx-cues --json --library=<dir> --output=<cues.json> --overwrite [--cuts=..] [--emphasis=..] [--min-spacing=S] [--level=DB] ...` in the shape of
+    sound-design/sfx-cues@1 (the sheet is written to --output; stdout carries it plus {ok, op, output, summary}): a pop at each emphasis time, a whoosh at each cut, the
+    effect's file the library's file tagged with that word; an event closer than the spacing to the last kept cue is dropped, never moved."""
+    opts, _ = _opts(argv)
+    if READY == "none":
+        return _fail("FFMPEG_SKILL_UNAVAILABLE", "no ffmpeg-skill (fake)")
+    if MODE.startswith("fail:"):
+        return _fail(MODE.split(":", 1)[1], "refused (fake)")
+    lib = Path(opts["library"])
+    manifest = json.loads((lib / "sound-library.json").read_text(encoding="utf-8"))
+    files = manifest.get("files") or {}
+    events = sorted([(float(t), "cut", "whoosh") for t in str(opts.get("cuts") or "").split(",") if t] + [(float(t), "emphasis", "pop") for t in str(opts.get("emphasis") or "").split(",") if t])
+    if not events:
+        return _fail("INVALID_ARGUMENT", "give the event times: --cuts, --emphasis and / or --events")
+    spacing, level = float(opts.get("min-spacing", 0.25)), float(opts.get("level", -12))
+    cues, dropped, sources = [], [], {}
+    for i, (t, kind, effect) in enumerate(events):
+        if cues and t - cues[-1]["time"] < spacing:
+            dropped.append({"source_index": i, "time": t, "kind": kind, "effect": effect, "reason": f"{t - cues[-1]['time']:.3f}s after the cue at {cues[-1]['time']:.3f}s (minimum spacing {spacing:g}s)", "by": "min_spacing"})
+            continue
+        name = next((n for n, f in sorted(files.items()) if effect in (f.get("tags") or []) and f.get("kind") == "sfx"), None)
+        if name is None:
+            return _fail("INPUT_NOT_FOUND", f"no library file of kind sfx is tagged {effect!r} with a declared licence", {"effect": effect, "library": str(lib)})
+        sources.setdefault(effect, {"from": "library", "file": name, "sha256": hashlib.sha256((lib / name).read_bytes()).hexdigest(), "effect": effect,
+                                    "licence": {"licence": "CC0-1.0", "status": "declared", "declared_as": "CC0-1.0", "verified": False, "usable": MODE != "no_licence", "author": None,
+                                                "credit": None, "source": None}, "rank": 0})
+        cues.append({"index": len(cues), "time": t, "kind": kind, "effect": effect, "align": "onset", "anchor_in_file": 0.0, "start": round(max(0.0, t - (0.2 if MODE == "offset" else 0.0)), 6),
+                     "file_offset": 0.3 if MODE == "offset" else 0.0, "duration": 0.3, "level_dbfs": level, "gain_db": -6.0, "file": name, "from": "library", "source": effect, "source_index": i})
+    sheet = {"schema": "sound-design/sfx-cues@1", "skill": {"id": "sound-design", "version": _contract()["version"]}, "min_spacing": spacing, "min_reuse_spacing": None, "level_dbfs": level,
+             "cues": cues, "dropped": dropped, "substitutions": [], "sources": sources, "summary": {"events": len(events), "cues": len(cues), "dropped": len(dropped)}}
+    out = opts["output"]
+    Path(out).write_text(json.dumps(sheet), encoding="utf-8")
+    other = out + ".other.json" if MODE == "other_output" else out
+    _emit(dict(sheet, ok=True, op="sfx-cues", output={"path": other}, engine=None, warnings=[]))
+    return 0
+
+
 def main(argv) -> int:
     if CALLS_LOG:
         with open(CALLS_LOG, "a", encoding="utf-8") as fh:
@@ -139,6 +177,8 @@ def main(argv) -> int:
         return _pick(argv[1:])
     if cmd == ["generate-bgm"]:
         return _generate(argv[1:])
+    if cmd == ["sfx-cues"]:
+        return _sfx_cues(argv[1:])
     return _fail("INVALID_ARGUMENT", f"unsupported command {cmd}")
 
 

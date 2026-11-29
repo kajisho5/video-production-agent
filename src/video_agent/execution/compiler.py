@@ -28,6 +28,7 @@ from ..agent.nle import MODES as NLE_MODES
 from ..agent.image_prepare import prepare_chain, prepared_id
 from ..agent.documents import SKILL as DOCUMENT_SKILL, TOOL_NAME as DOCUMENT_TOOL_NAME
 from ..agent.html_layer import PARAMS as HTML_LAYER_PARAMS, SKILL as HTML_LAYER_SKILL, SUBJECT as HTML_LAYER_SUBJECT, TOOL as HTML_LAYER_TOOL, layer_id as html_layer_id
+from ..agent.sfx import CUES_SKILL as SFX_CUES_SKILL, MIX_SKILL as SFX_MIX_SKILL, SUBJECT as SFX_SUBJECT
 from ..agent.remotion import FILE_KEYS as REMOTION_FILE_KEYS, PARAMS as REMOTION_PARAMS, SKILL as REMOTION_SKILL, SUBJECT as REMOTION_SUBJECT
 from ..tools.remotion.adapter import render_name as remotion_render_name
 from ..agent.bgm import BGM_INPUT, SUBJECT as BGM_SUBJECT, TOOL_NAMES as BGM_TOOL_NAMES, skill_of as bgm_skill_of
@@ -547,6 +548,36 @@ def compile_ir(ir: ProjectIR, job_dir: str, tool_versions: Optional[Dict[str, st
                 paths[f"{out_id}_layers"] = str(Path(paths[out_id]).with_suffix("")) + ".layers.json"
                 outs.append(f"{out_id}_layers")
             add(tool, args, ins, outs, list(op.get("decision_ids") or []), st["fp"], skill=REMOTION_SKILL)
+            st["current"] = out_id
+        for op in d["video"]["operations"]:   # ADR-177: the YouTube pass's sound effects, after Remotion and before the finishing
+            if op["asset"] != subject or op["type"] != SFX_SUBJECT:
+                continue
+            st["gen"] += 1
+            out_dir = job / "ops" / f"{st['stem']}_{st['gen']:02d}_sfx"
+            ids = list(op.get("decision_ids") or [])
+            lib_id = f"{subject}_sfx_library"
+            paths[lib_id], keys[lib_id] = op["library"], ""
+            lib_fp = source_fingerprint({"path": str(Path(op["library"]) / "sound-library.json"), "technical": {"file": _stat(str(Path(op["library"]) / "sound-library.json"))}})
+            cur_in = st["current"]
+            mixed = cur_in
+            for k, ch in enumerate(op["chunks"]):
+                sheet, mixed_out = f"{subject}_sfx_cues_{k}", f"{subject}_sfx_mix_{k}"
+                paths[sheet] = str(out_dir / f"cues_{k}.json")
+                paths[mixed_out] = str(out_dir / f"mix_{k}.wav")
+                ctool = tool_for(SFX_CUES_SKILL, subject)
+                if ctool.split("/", 1)[-1] != "sfx-cues":
+                    raise CompileError(f"{SFX_SUBJECT} needs an sfx-cues tool, the plan names {ctool}")
+                add(ctool, {"library": lib_id, "cuts": [float(x) for x in ch["cuts"]], "emphasis": [float(x) for x in ch["emphasis"]], "output": sheet}, [lib_id], [sheet], ids,
+                    stable_hash([st["fp"], lib_fp]), skill=SFX_CUES_SKILL)
+                mtool = tool_for(SFX_MIX_SKILL, subject)
+                if mtool != AUDIO_TOOL:
+                    raise CompileError(f"{SFX_SUBJECT} (MIX_AT) runs on {AUDIO_TOOL}, the plan names {mtool}")
+                add(mtool, {"operation": "MIX_AT", "input": mixed, "cue_sheet": sheet, "output": mixed_out}, [mixed, sheet], [mixed_out], ids, st["fp"], skill=SFX_MIX_SKILL)
+                mixed = mixed_out
+            out_id = op.get("output") or f"{subject}_sfx"
+            paths[out_id] = str(out_dir / f"{st['stem']}_sfx{Path(paths[cur_in]).suffix or '.mp4'}")
+            xtool = tool_for(AUDIO_MUX_SKILL, subject)
+            add(xtool, {"input": cur_in, "replace": mixed, "output": out_id}, [cur_in, mixed], [out_id], ids, st["fp"], skill=AUDIO_MUX_SKILL)
             st["current"] = out_id
 
     def dubs(subject: str) -> None:

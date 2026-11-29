@@ -89,7 +89,7 @@ STEP_PARAMETERS = {"silence_cleanup": ("asset", "keep", "removed", "accurate"),
                                        "style", "codec", "loop", "alpha", "cards", "music", "music_seconds", "expected"),
                    # ADR-114: the motion.layer clip hyperframes-skill renders (template + values, or the user's scene request by name; segments; ProRes)
                    "html_scene_layer": ("asset", "codec", "template", "values", "font", "request", "segments", "workers"),
-                   "bgm_library": ("asset", "library", "tags", "mood", "file", "crossfade", "duration"), "bgm_generate": ("asset", "prompt", "tags", "seed", "duration"),
+                   "sfx_cues": ("asset", "library", "cuts", "emphasis", "events"), "audio_mix_at": ("asset", "cue_sheet", "effects"), "bgm_library": ("asset", "library", "tags", "mood", "file", "crossfade", "duration"), "bgm_generate": ("asset", "prompt", "tags", "seed", "duration"),
                    "voice_isolate": ("asset", "atten_lim_db"), "voice_dereverb": ("asset", "taps", "delay", "iterations"), "voice_bleed_reduce": ("asset", "inputs", "dominance_db"),
                    # dubbing-skill DUB (ADR-085): the subject, the user's files (translated / source cues, reference voice + its consent record) and the typed options
                    "speech_dub": ("asset", "lang", "cues", "source_cues", "engine", "voice", "reference", "consent", "on_unfit", "pronunciation", "duck", "voice_gain", "max_overrun"),

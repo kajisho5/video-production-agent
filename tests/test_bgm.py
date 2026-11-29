@@ -134,7 +134,8 @@ class ContractTests(_Base):
         old = json.loads(json.dumps(c)); sfx = next(t for t in old["tools"] if t["tool_id"] == "sound-design/sfx-cues")
         sfx["argv"] = [a for a in sfx["argv"] if "min-reuse-spacing" not in a and "--character" not in a]
         sfx.pop("reuse"); sfx.pop("character")
-        self.assertEqual(breaking_drift(old), [], "sfx-cues is not a tool this adapter runs: its argv change is reported, never fatal")
+        # ADR-177: sfx-cues is a tool this adapter runs now (the YouTube pass's cue sheet), so its argv change is fatal like generate-bgm's
+        self.assertEqual([d.split(":")[0] for d in breaking_drift(old)], ["tools sound-design/sfx-cues.argv"])
         self.assertTrue(drift(old))
         bad = json.loads(json.dumps(c)); next(t for t in bad["tools"] if t["tool_id"] == "sound-design/generate-bgm")["confirmation_required"] = True
         self.assertTrue(any("no confirmation" in e for e in check_contract(bad)))

@@ -7,8 +7,7 @@
 
 ADR-171 (this file's second half): emphasis captions are planned when the user names the Remotion project (`remotion.project`, installed by them: the agent never makes
 or installs one) -- the pass derives `remotion.comp=Emphasis`, `remotion.words=transcript` (the transcript's own word timings on the delivered timeline) and
-`remotion.emphasis_auto=numbers,names`, a CONFIRM render like every Remotion step. Sound effects stay not planned, now for two named reasons (the cue sheet, the
-mux), and punch-in for three.
+`remotion.emphasis_auto=numbers,names`, a CONFIRM render like every Remotion step. Sound effects: ADR-177 (agent/sfx.py). Punch-in stays not planned, for three reasons.
 
 Parts whose Skill step is not in the pins are NOT planned and are said so in the decision (a part is never faked):
 
@@ -16,9 +15,10 @@ Parts whose Skill step is not in the pins are NOT planned and are said so in the
   user's (nothing here measures it); `edit.punch_in` stays the explicit way to ask for one zoom.
 - emphasis captions: (ADR-161: not plannable, the Remotion Skill's `pipeline` took neither option; since Remotion Skill 0.21.0 it takes `--words /
   --emphasis / --emphasis-auto`, and they are planned, see above).
-- sound effects at the cuts and at the emphasis: audio-production-skill 1.6.0 MIX_AT places each input at a start time (measured, see ADR-171), but the agent has no
-  cue sheet to place (sound-design-skill `sfx-cues` is not an operation of its sound-design adapter) and no way to put the mixed sound back under this pass's picture
-  (the audio path delivers audio only). Asked only with `edit.youtube_pass.sfx=true` or the words 「効果音」 / "sound effects"; a request without them plans none either way.
+- sound effects at the cuts and at the numbers (ADR-177): planned when asked (`edit.youtube_pass.sfx=true` or the words 「効果音」 / "sound effects") and the user names
+  their own effects library (`edit.youtube_pass.sfx_library`, a sound-design-skill library with declared licences): sound-design `sfx-cues` (the cue sheet), audio-production
+  MIX_AT (7 effects a call, chained) and `audio_mux` put them under the picture (agent/sfx.py). Without the words none is planned; without the library the part says
+  what it needs.
 - filler cuts: audio-production-skill FILLER_REMOVE works on the audio-only path (the picture is not delivered); the picture's fillers are the candidates of
   `video-agent retakes` (video-editing-skill `propose`, CONFIRM each, ADR-160).
 
@@ -38,7 +38,8 @@ SFX_KEY = "edit.youtube_pass.sfx"
 FILLER_KEY = "edit.youtube_pass.filler"
 END_SCREEN_KEY = "edit.youtube_pass.end_screen"
 EMPHASIS_KEY = "edit.youtube_pass.emphasis"   # ADR-171: false | numbers | names | numbers,names (default: numbers,names)
-REQUIREMENT_KEYS = (KEY, FILLER_KEY, SFX_KEY, END_SCREEN_KEY, EMPHASIS_KEY)
+SFX_LIBRARY_KEY = "edit.youtube_pass.sfx_library"   # ADR-177: the user's own sound-design library of effects (kind sfx, tagged pop / whoosh)
+REQUIREMENT_KEYS = (KEY, FILLER_KEY, SFX_KEY, END_SCREEN_KEY, EMPHASIS_KEY, SFX_LIBRARY_KEY)
 SUBJECT = "edit.youtube_pass"
 PHRASE = re.compile(r"YouTube(?:風|らしい|の定番)の?(?:編集|カット)|youtube[- ]style\s+edit(?:ing)?|youtube\s+editing\s+pass", re.I)
 SFX_PHRASE = re.compile(r"効果音|sound\s+effects?|\bsfx\b", re.I)
@@ -56,18 +57,13 @@ NOT_PLANNED = {
                            "and Remotion's licence is the user's to accept); with it the pass draws the numbers and names of the captions emphasised (Emphasis composition, "
                            "word times from the transcript)",
     "emphasis_ai": "the pass was switched on by the AI's reading of the brief, and a Remotion render is drawn only on the user's own word: give remotion.project yourself",
-    "sfx": "no sound effect is planned: audio-production-skill 1.6.0 MIX_AT places each input at a start time (the agent's adapter takes it from the pinned contract; "
-           "measured on the real Skill), but two things are not in the agent: (a) handoff sfx_cue_sheet: sound-design-skill sfx-cues (which effect at which cut / "
-           "emphasis time, from the user's licensed library) is in the pinned contract but not an operation of the agent's sound-design adapter, which runs library-pick and "
-           "generate-bgm only; (b) handoff sfx_mux: the audio path (audio.production) delivers audio only, and the one place the agent puts a mixed programme sound back "
-           "under a picture is a take assembly (audio_mux), not the trimmed picture of this pass",
+    "sfx_no_library": "no sound effect is planned: the effects are the user's own files with a declared licence (a sound-design library: sound-design library-import <file> "
+                      "--library <folder> --licence <licence> --kind sfx --tags pop, and whoosh for the cuts), named with edit.youtube_pass.sfx_library=<folder>; the agent "
+                      "never picks a licence for the user, and generate-sfx (EzAudio, trained on audio whose owners did not license it) asks its own confirmation before every use "
+                      "and is not wired here",
     "filler": "audio-production-skill FILLER_REMOVE works on the audio-only path (the picture would not be delivered); the picture's fillers are the candidates of "
               "video-agent retakes (video-editing-skill propose), each a CONFIRM decision",
 }
-SFX_HANDOFFS = ({"name": "sfx_cue_sheet", "owner": "sound-design-skill", "operation": "sfx-cues",
-                 "waits_for": "the agent's sound-design adapter to run sfx-cues (events: the cut and emphasis times of this plan) and read its cue sheet"},
-                {"name": "sfx_mux", "owner": "video-production-agent", "operation": "audio_mux",
-                 "waits_for": "a step that puts audio-production MIX_AT's programme sound under the picture of the ordinary path (today only a take assembly does)"})
 
 
 class YoutubePassError(ValueError):
@@ -80,6 +76,11 @@ def _flag(v: Any, key: str) -> bool:
     if v in _OFF:
         return False
     raise YoutubePassError(f"{key} must be true or false, got {v!r}")
+
+
+def sfx_asked(m: Dict[str, Requirement]) -> bool:
+    r = m.get(SFX_KEY)
+    return r is not None and r.provenance != "DEFAULT" and _flag(r.value, SFX_KEY)
 
 
 def is_on(m: Dict[str, Requirement]) -> bool:
@@ -96,6 +97,14 @@ def check(m: Dict[str, Requirement]) -> None:
         _flag(m[KEY].value, KEY)
     if SFX_KEY in m:
         _flag(m[SFX_KEY].value, SFX_KEY)
+    if SFX_LIBRARY_KEY in m and m[SFX_LIBRARY_KEY].provenance != "DEFAULT":   # ADR-177
+        if not sfx_asked(m):
+            raise YoutubePassError(f"{SFX_LIBRARY_KEY} is set but sound effects are not asked ({SFX_KEY}=true or 「効果音」 in the request): refusing an ambiguous request")
+        from .sfx import SfxError, library_of
+        try:
+            library_of({SFX_LIBRARY_KEY: m[SFX_LIBRARY_KEY].value})
+        except SfxError as e:
+            raise YoutubePassError(str(e)) from None
     if FILLER_KEY in m:
         _flag(m[FILLER_KEY].value, FILLER_KEY)
     if END_SCREEN_KEY in m:
@@ -123,6 +132,14 @@ def wants_emphasis(values: Dict[str, Any], raw: str = "") -> bool:
     other composition is chosen, and the emphasis is not switched off. The planner asks it to measure the transcript's word timings."""
     on = values.get(KEY) in _ON or (KEY not in values and bool(raw) and bool(PHRASE.search(raw)))
     return bool(on and values.get("remotion.project") and "remotion.comp" not in values and emphasis_kinds(values.get(EMPHASIS_KEY, True)) is not None)
+
+
+def wants_sfx(values: Dict[str, Any], raw: str = "") -> bool:
+    """Whether the pass, from the user's own keys and words, will put sound effects on the cuts and numbers (ADR-177): the pass is on, sound effects are asked
+    (the key or the words) and the library is named. The planner asks it to measure the transcript's word timings (the numbers' times)."""
+    on = values.get(KEY) in _ON or (KEY not in values and bool(raw) and bool(PHRASE.search(raw)))
+    asked = values.get(SFX_KEY) in _ON or (SFX_KEY not in values and bool(raw) and bool(SFX_PHRASE.search(raw)))
+    return bool(on and asked and values.get(SFX_LIBRARY_KEY))
 
 
 def end_screen_mode(v: Any) -> Optional[str]:
@@ -203,9 +220,16 @@ def parts(m: Dict[str, Requirement], mg_planned: bool = False) -> List[Dict[str,
                           "decision that a person confirms, because it is content-adjacent"})
     out.append({"part": "punch_in", "status": "not_planned", "reason": NOT_PLANNED["punch_in"]})
     out.append(_emphasis_part(m, derived))
-    sfx = m.get(SFX_KEY)
-    if sfx is not None and sfx.provenance != "DEFAULT" and _flag(sfx.value, SFX_KEY):
-        out.append({"part": "sound_effects", "status": "not_planned", "asked": True, "reason": NOT_PLANNED["sfx"], "handoffs": [dict(h) for h in SFX_HANDOFFS]})
+    if sfx_asked(m):
+        lib = m.get(SFX_LIBRARY_KEY)
+        if lib is None or lib.provenance == "DEFAULT":
+            out.append({"part": "sound_effects", "status": "not_planned", "asked": True, "reason": NOT_PLANNED["sfx_no_library"]})
+        else:
+            out.append({"part": "sound_effects", "status": "planned", "asked": True, "keys": [SFX_LIBRARY_KEY],
+                        "reason": "sound-design-skill sfx-cues makes the cue sheet from the user's own effects (a pop at each number of the transcript, a whoosh at each cut) at times "
+                                  "the plan knows (the joins of its kept ranges and the transcript's word times, never guessed); audio-production MIX_AT places them (seven to a "
+                                  "call) and the mixed sound goes under the picture (audio_mux). Names are not given an effect: the Remotion Skill finds them when it renders. "
+                                  "A CONFIRM decision: the library's licences are as the user declared them; the plan has no step when it has no cut and no number"})
     else:
         out.append({"part": "sound_effects", "status": "not_asked", "reason": "no 効果音 / sound effects in the request: none planned"})
     es = derived("motion.reserved_regions")

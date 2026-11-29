@@ -64,6 +64,8 @@ jobs:
       - run: python -m unittest -v tests/test_nle_layers_loudness_set.py
       # ADR-150 / ADR-151 / ADR-152 / ADR-153 (roadmap steps 18 and 19): the motion brief slots and a production with no source media, on fake hyperframes-skill / remotion-ffmpeg-skill checkouts
       - run: python -m unittest -v tests/test_blank.py
+      # ADR-177: the YouTube pass's sound effects (roadmap step 27): sfx-cues through the adapter, MIX_AT reading the cue sheet, the mux; fake sound-design / audio-production / engine
+      - run: python -m unittest -v tests/test_sfx.py
       - run: python evals/run.py
   integration:
     # ADR-117: the real-Skill suite (.github/workflows/integration.yml), with every sibling Skill at the release its pin was taken from

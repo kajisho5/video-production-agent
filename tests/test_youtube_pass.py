@@ -92,8 +92,8 @@ class PlanTests(unittest.TestCase):
         ir2 = svc.plan([self.a], "youtube", request_text="YouTube風の編集で効果音も入れて")
         part2 = next(p for p in self._decision(ir2)["params"]["parts"] if p["part"] == "sound_effects")
         self.assertEqual((part2["status"], part2.get("asked")), ("not_planned", True))
-        self.assertIn("MIX_AT", part2["reason"]); self.assertIn("sfx-cues", part2["reason"])
-        self.assertEqual([h["name"] for h in part2["handoffs"]], ["sfx_cue_sheet", "sfx_mux"], "what it waits for is named")
+        self.assertIn("edit.youtube_pass.sfx_library", part2["reason"]); self.assertIn("licence", part2["reason"])   # ADR-177: what it needs is named
+        self.assertNotIn("handoffs", part2, "the cue sheet and the mux are steps now (ADR-177), not handoffs")
         self.assertFalse([s for s in ir2.doc["plan"]["steps"] if s["tool"].startswith("sound-design/")])
 
     def test_without_the_pass_nothing_changes(self):

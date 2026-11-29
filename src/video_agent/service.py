@@ -854,8 +854,10 @@ class Service:
             # ADR-143: the view packs a transcript with word timings (the numbering the AI names cuts by); shots / speech regions / speaker turns are in it only when measured
             kinds = list(kinds or []) + ([] if "transcript" in (kinds or []) else ["transcript"])
             params = dict(params or {}, word_timestamps=True)
-        if (user_requirements or {}).get("remotion.words") == "transcript" or ytp_task.wants_emphasis(user_requirements or {}, request_text or ""):
+        if (user_requirements or {}).get("remotion.words") == "transcript" or ytp_task.wants_emphasis(user_requirements or {}, request_text or "") \
+                or ytp_task.wants_sfx(user_requirements or {}, request_text or ""):
             # ADR-171: Emphasis draws each word at the time the speech engine measured it: a transcript with word timestamps, measured for the requirement
+            # ADR-177: the sound effects of the pass go on the numbers at their word times
             kinds = list(kinds or []) + ([] if "transcript" in (kinds or []) else ["transcript"])
             params = dict(params or {}, word_timestamps=True)
         if _filler_removal_requested(user_requirements or {}):
@@ -1739,6 +1741,7 @@ class Service:
                    if (m_.get("source") or {}).get("kind") == "file"]   # ADR-134: the microphone files
         images += [doc["path"] for doc in plan.get("documents") or []]   # ADR-095: the document artifacts-skill verifies
         images += [str(Path(op["library"]) / "sound-library.json") for op in plan["audio_ops"] if op.get("type") == "audio.bgm" and op.get("library")]   # ADR-092: the library folder
+        images += [str(Path(op["library"]) / "sound-library.json") for op in plan["video_ops"] if op.get("type") == "video.sfx" and op.get("library")]   # ADR-177: the effects library
         d["execution"]["allowed_inputs"] = sorted({str(Path(p).resolve().parent) for p in list((request.args or {}).get("inputs", [])) + images})
         d["execution"]["recovery_policy"]["max_attempts"] = int(rules.get("execution.recovery.max_attempts", 2))
         self._plan_chunks(ir, (request.args or {}).get("chunk_seconds"))   # ADR-135: after the plan's steps, before its hash

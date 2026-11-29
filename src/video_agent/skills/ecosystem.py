@@ -87,7 +87,7 @@ _COMPONENTS: Tuple[Component, ...] = (
               note="narrate / dub / describe ship (README: dub STABLE, narrate / describe EXPERIMENTAL); the core is stdlib-only and each "
                    "engine is its own install (Chatterbox in its own venv, the VOICEVOX / Style-Bert-VITS2 apps, Kokoro) that `dubbing doctor` names; the agent runs DUB (ADR-085)"),
     Component("sound-design", "sound-design-skill", "audio", "pip", "active", owns=("BGM生成", "効果音"), package_install=_clone_pip("sound-design-skill"),
-              note="library-pick / generate-bgm ship (README, EXPERIMENTAL); the music bed of the mix "
+              note="library-pick / generate-bgm ship (README, EXPERIMENTAL); the music bed of the mix; sfx-cues (the YouTube pass's cue sheet, ADR-177) "
                    "(ADR-092): library mode needs no engine, generate-bgm needs ACE-Step 1.5 installed by the user (`sound-design doctor` prints how)"),
     Component("diarization", "diarization-skill", "recognize", "pip", "active", plugin=True, optional=True, owns=("話者識別", "話者IDの付与規則"),
               package_install=_clone_pip("diarization-skill", "pyannote"),
