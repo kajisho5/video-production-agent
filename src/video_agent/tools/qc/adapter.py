@@ -99,7 +99,8 @@ REPORT_ID_PREFIX = "qcreport_"
 # ADR-112: rule fields that name a file (qc-skill resolves and fingerprints them like `input`). The adapter resolves each one under the path
 # policy, sends the absolute path and admits the report only when provenance.<name>_input carries that file's sha256. Per kind: where the
 # field sits in the rules → the companion name (the provenance key prefix). A package names none (refused there).
-RULE_FILE_FIELDS = {"video": {("video", "stinger", "file"): "stinger"}, "delivery": {("delivery", "video", "stinger", "file"): "stinger"}}
+RULE_FILE_FIELDS = {"video": {("video", "stinger", "file"): "stinger", ("video", "key_fill", "key_file"): "key"},   # ADR-162: the key of a key / fill pair (qc-skill ADR-028)
+                    "delivery": {("delivery", "video", "stinger", "file"): "stinger", ("delivery", "video", "key_fill", "key_file"): "key"}}
 _SCALAR_RULE_TYPES = ("int", "float", "bool", "str")
 # qc rule field types, as the contract spells them: [Optional[] T []] where T is a scalar, a named nested rule (AudioRule, TextRegion:
 # needs `nested_rule`), List[scalar | named] or Dict[str, scalar] (qc-skill #20: video.expected_cuts List[float], min_text_height_px
@@ -530,7 +531,7 @@ class QcAdapter(ToolAdapter):
                 if not isinstance(holder, dict) or holder.get(where[-1]) is None:
                     continue
                 if where not in own:   # the Skill reads only the kind's own rule: a file anywhere else would cross the boundary unresolved
-                    raise ToolError("qc: a stinger file goes in the kind's own video rule (rules.video with kind video, rules.delivery.video with kind delivery)")
+                    raise ToolError("qc: a stinger or key file goes in the kind's own video rule (rules.video with kind video, rules.delivery.video with kind delivery)")
                 path = self._resolve_input("rules." + ".".join(where), holder[where[-1]], paths)
                 holder[where[-1]] = path
                 out[name] = path
@@ -751,7 +752,7 @@ class QcAdapter(ToolAdapter):
         return {"skill": {"id": SKILL_ID, "version": self.version}, "status": "completed", "operation_type": b["operation"], "kind": b["kind"], "verdict": rep.get("overall_status"),
                 "report_id": rep.get("id"), "checks": checks, "findings": findings, "measurements": measurements, "fingerprint": fp or None,
                 **({"artifacts": dict(comp)} if b.get("members") is not None else {"companions": {"subtitle": comp.get("subtitle"), "reference_video": comp.get("reference_video"),
-                                                                                                   **({"stinger": comp["stinger"]} if comp.get("stinger") else {})}}),
+                                                                                                   **({"stinger": comp["stinger"]} if comp.get("stinger") else {}), **({"key": comp["key"]} if comp.get("key") else {})}}),
                 "provenance": {k: prov.get(k) for k in ("skill", "skill_version", "engine", "identity", "observed_at", "measurement_source")},
                 "cache": {k: as_dict(doc.get("cache")).get(k) for k in ("status", "policy", "key")}, "reused": bool(doc.get("reused")), "admitted": True, "commands": [], "warnings": []}
 

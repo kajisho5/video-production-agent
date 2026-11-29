@@ -830,6 +830,10 @@ def decide(reqs: List[Requirement], intent: Intent, analysis: AnalysisResult, in
             eng.decide(subject=f"delivery.{t['id']}", type="DELIVER", decision="deliver the processed file without re-encoding to a platform preset",
                        reason="profile target has no preset (generic: keep source format)", confidence=1.0, evidence=[targets.id], risk="LOW", approval="AUTO", provenance=targets.provenance, params=dict(t),
                        requirements=[targets], serves_intent=_serves(intent, f"delivery.{t['id']}"))
+    # ---- delivery presets (ADR-162): key-fill / alpha-master / intermediate / aspect-set targets, and a BLOCK naming what this agent cannot make
+    from . import delivery_presets as dpresets
+    preset_targets = dpresets.decide(eng, m, analysis, approval_for, cap_block, probe_ids_of, lambda subject: _serves(intent, subject))
+    target_list += [{k: v for k, v in t.items() if k != "needs_alpha"} for t in preset_targets]
     # ---- publishing (ADR-087): after the QC gate and the delivery targets it names; always CONFIRM, the upload itself a human's separate command
     decide_publish(eng, m, decs, subjects, target_list, approval_for, probe_ids_of, cap_block)
     # ---- word-index plans (ADR-109): `edit.word_cut` + the AI's word ranges → the derived cut on the source (CONFIRM), or the refusal recorded

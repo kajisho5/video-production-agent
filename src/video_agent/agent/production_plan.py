@@ -24,7 +24,7 @@ STEP_PARAMETERS = {"silence_cleanup": ("asset", "keep", "removed", "accurate"),
                    "video_cut": ("asset", "keep", "removed", "accurate", "precision", "segment_cache"),
                    "video_condense": ("asset", "keep", "removed", "accurate", "condense"),
                    "video_punch_in": ("asset", "start", "end", "scale", "subject"), "loudness_normalization": ("asset", "target_lufs", "true_peak"),
-                   "delivery_export": ("preset", "target"), "delivery_check": ("platform", "target"),
+                   "delivery_export": ("preset", "target", "alpha_mode"), "delivery_check": ("platform", "target"),   # ADR-162: the alpha presets state how the colour is stored
                    # editing operations (ADR-029): the IR parameter allowlist of each operation plus the subject / references
                    "video_concat": ("asset", "inputs", "transition", "width", "height", "fps", "mode", "pad_color", "stinger"),
                    "camera_switch": ("asset", "inputs", "switch", "audio", "fix_drift"),
@@ -92,7 +92,7 @@ STEP_PARAMETERS = {"silence_cleanup": ("asset", "keep", "removed", "accurate"),
                    # dubbing-skill DUB (ADR-085): the subject, the user's files (translated / source cues, reference voice + its consent record) and the typed options
                    "speech_dub": ("asset", "lang", "cues", "source_cues", "engine", "voice", "reference", "consent", "on_unfit", "pronunciation", "duck", "voice_gain", "max_overrun"),
                    # handed-off jobs with a pinned Skill contract (ADR-080): the job.<skill>.<name> parameters, named for the handoff (never run here)
-                   "render_3d": ("model", "preset", "transparent"), "html_scene_render": ("scene", "codec"),
+                   "render_3d": ("model", "preset", "transparent", "alpha_mode", "passes"), "html_scene_render": ("scene", "codec"),
                    # publish-skill (ADR-087): the subject, its delivery target, the platform and the metadata the user approved
                    # ADR-137: chapters written into a target's exported file (the chapters themselves are in delivery.chapters)
                    "container_chapters": ("asset", "target", "chapters"),

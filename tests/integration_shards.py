@@ -37,6 +37,7 @@ SECONDS = {
     "SpeechToPlanRealTests": 1, "ConcatWholeFramesRealTests": 10, "PreflightRealTests": 70, "DeadlineRealTests": 110, "ChunkedRenderRealTests": 170, "FollowRecordingRealTests": 35,
     "MicrophonesRealTests": 40, "TranscriptChaptersRealTests": 180, "ShortsSetRealTests": 820, "ProgressRealTests": 110, "FreezeReverseRealTests": 90, "RetakesRealTests": 60,
     "MicrophonesRealTests": 40, "TranscriptChaptersRealTests": 180, "ShortsSetRealTests": 820, "ProgressRealTests": 110, "FreezeReverseRealTests": 90, "YoutubePassRealTests": 40,
+    "MicrophonesRealTests": 40, "TranscriptChaptersRealTests": 180, "ShortsSetRealTests": 820, "ProgressRealTests": 110, "FreezeReverseRealTests": 90, "DeliveryPresetsRealTests": 60,
 }
 DEFAULT_SECONDS = 60
 

@@ -6592,7 +6592,7 @@ class FfmpegSkillContractCatalogTests(unittest.TestCase):
         self.assertTrue(new.offers("export", "no_normalize"))
         self.assertEqual(new.platform_presets(), ["tiktok", "youtube"])
         # ADR-134: audio's detected microphone flags are published by this contract too (it publishes every catalogued flag)
-        self.assertEqual(new.to_dict()["offered"], {"audio": ["channel", "mono", "audio_stream", "sample_rate"], "export": ["no_normalize"]})
+        self.assertEqual(new.to_dict()["offered"], {"audio": ["channel", "mono", "audio_stream", "sample_rate"], "export": ["no_normalize", "alpha_mode"]})   # ADR-162: export's --alpha-mode is a detected flag too
         a_old = FfmpegSkillAdapter(FfmpegSkill(self._checkout(self._contract_4x(no_normalize=False), version="3.15.1"), "3.15.1", ["export"]))
         a_new = FfmpegSkillAdapter(FfmpegSkill(self._checkout(self._contract_4x(), version="4.0.0"), "4.0.0", ["export"]))
         self.assertNotIn("--no-normalize", a_old.build_argv("ffmpeg-skill/export", dict(args, preset="youtube"), {}))

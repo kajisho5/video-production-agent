@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from ..agent.audio import AUDIO_ORDER, OPERATIONS as AUDIO_OPERATIONS, PROGRAMME_AUDIO, PROGRAMME_OPS as AUDIO_PROGRAMME_OPS, TOOL as AUDIO_TOOL
+from ..agent import delivery_presets as dpresets
 from ..agent.editing import (CONDENSE_KEEP_LABEL, CONDENSE_SKILL, IMAGE_INSERT_OP, IMAGE_INSERT_SKILL, IMAGE_JOIN_SKILL, OPERATIONS, PROGRAMME, SINGLE_SOURCE_ORDER, TRIM_SKILL,
                              TRIM_SKILLS, delivery_subjects)
 from ..agent.finishing import COLOR_ALPHA_CONTAINERS, COLOR_OPERATIONS, COLOR_ORDER, COLOR_TOOL, GRAPHICS_SKILL, GRAPHICS_TOOL, THUMBNAIL_FRAME_TOOL
@@ -856,7 +857,11 @@ def compile_ir(ir: ProjectIR, job_dir: str, tool_versions: Optional[Dict[str, st
             art_id = f"{subject}_delivery_{t['id']}"
             if t.get("preset"):
                 ext = {"prores": "mov", "gif": "gif"}.get(t["preset"], "mp4")
+                if t.get("set"):   # ADR-162: a delivery preset's files: .mov (.webm for vp9-alpha); a key-fill export writes the key beside the fill as <fill stem>_key.mov
+                    ext = dpresets.extension(t["preset"]) or ext
                 paths[art_id] = str(job / "artifacts" / f"{st['stem']}_{t['id']}.{ext}")
+                if t.get("key"):
+                    paths[f"{art_id}_key"] = str(job / "artifacts" / f"{st['stem']}_{t['id']}_key.mov")
                 chap = (d.get("delivery") or {}).get("chapters")
                 chap = chap if chap and chap.get("asset") == subject and t["id"] in (chap.get("targets") or []) else None
                 exp_id = f"{art_id}_nochapters" if chap else art_id   # ADR-137: the export, then the chapters written into a copy of it
@@ -869,7 +874,10 @@ def compile_ir(ir: ProjectIR, job_dir: str, tool_versions: Optional[Dict[str, st
                     # ADR-121: the agent's own loudness decision wins over ffmpeg-skill 4.0's platform-preset normalisation; the adapter passes
                     # --no-normalize only where the checkout publishes it and the preset is a platform preset
                     args = {"input": st["current"], "preset": t["preset"], "no_normalize": True, "output": exp_id}
-                    add(tool_for("delivery_export", t["id"]), args, [st["current"]], [exp_id], list(t.get("decision_ids") or []), st["fp"], skill="delivery_export")
+                    if t.get("alpha_mode"):   # ADR-162: the alpha presets state how the colour is stored (straight | premultiplied); read back by the engine
+                        args["alpha_mode"] = t["alpha_mode"]
+                    add(tool_for("delivery_export", t["id"]), args, [st["current"]], [exp_id] + ([f"{art_id}_key"] if t.get("key") else []), list(t.get("decision_ids") or []),
+                        st["fp"], skill="delivery_export")
                 if chap:
                     chap_tool = tool_for(CHAPTERS_SKILL, subject)
                     if chap_tool.rsplit("/", 1)[-1] != CHAPTERS_TOOL_NAME:
