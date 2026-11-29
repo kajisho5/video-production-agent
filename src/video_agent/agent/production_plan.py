@@ -311,6 +311,8 @@ def validate_plan(doc: Dict[str, Any], registry=None, supports=None) -> List[str
                 errs.append(f"step {s['id']}: tool {s['tool']} does not belong to skill {s['skill']}")
     from .word_cut import check_word_cuts   # ADR-109: the recorded seconds of the AI's word ranges are what the rule derives, and the trim removes them
     errs += check_word_cuts(doc)
+    from .semantic_delete import check_semantic_cuts   # ADR-142: a semantic cut's quote, protected words and instruction are what the rule measures again
+    errs += check_semantic_cuts(doc)
     return errs
 
 
