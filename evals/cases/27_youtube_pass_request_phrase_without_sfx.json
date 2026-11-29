@@ -1,0 +1,5 @@
+{"name": "youtube_pass_request_phrase_without_sfx", "profile": "youtube", "request": "YouTube風の編集でお願いします",
+ "fake": {"silences": [[0.0, 3.0], [13.7, null]], "lufs": -11.0},
+ "expect": {"intent": "clean_and_deliver",
+   "decisions": {"edit.youtube_pass": {"type": "KEEP", "decision_startswith": "YouTube editing pass: planned jump_cut"}},
+   "requirement_provenance": {"edit.youtube_pass": "USER"}, "blocked": false}}

@@ -1,0 +1,22 @@
+{
+ "name": "review_cut_in_the_middle_of_a_word_moved_in_round_one",
+ "review": {
+  "trim": "2.45-9.0"
+ },
+ "expect": {
+  "status": "CLEAN",
+  "rounds": 1,
+  "looks": 2,
+  "plan_version": 2,
+  "nudges_to": [
+   2.05
+  ],
+  "still_rejected": [],
+  "trim_keep": [
+   [
+    2.05,
+    9.0
+   ]
+  ]
+ }
+}

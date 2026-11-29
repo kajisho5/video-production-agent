@@ -1,0 +1,6 @@
+{"name": "youtube_pass_lists_every_part", "profile": "youtube", "request": "", "requirements": {"edit.youtube_pass": true},
+ "fake": {"silences": [[0.0, 3.0], [13.7, null]], "lufs": -11.0},
+ "expect": {"intent": "clean_and_deliver",
+   "decisions": {"edit.youtube_pass": {"type": "KEEP", "approval": "AUTO", "decision_startswith": "YouTube editing pass: planned jump_cut; not planned"},
+                 "silence.leading": {"approval": "AUTO"}, "silence.trailing": {"approval": "AUTO"}},
+   "requirement_provenance": {"edit.trim_leading_silence": "USER"}, "blocked": false}}

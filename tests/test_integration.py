@@ -5155,6 +5155,36 @@ class EditViewRealTests(unittest.TestCase):
         self.assertEqual(svc.artifact_store().get(res["artifact_id"]).type, "EDIT_VIEW")
 
 
+class YoutubePassRealTests(unittest.TestCase):
+    """ADR-161 (roadmap step 27): the pass's jump cut (leading / trailing silence trims) on the real engine: the 16 s fixture (3 s of silence at the start, tone
+    to 13.7 s) is delivered as the trimmed range, and the plan lists every part with its reason."""
+
+    def test_pass_trims_the_ends_and_lists_its_parts(self):
+        tmp = os.path.realpath(tmp_dir(self, prefix="va_ytpass_"))
+        src = str(Path(tmp) / "src" / "clip.mp4")
+        Path(src).parent.mkdir(parents=True)
+        make_media(src)
+        svc = Service(workspace=str(Path(tmp) / "ws"))
+        ir = svc.plan([src], "youtube", request_text="YouTube風の編集でお願いします")
+        self.assertEqual(svc.validate(ir).errors, [])
+        dec = next(x for x in ir.doc["decisions"] if x["subject"] == "edit.youtube_pass")
+        self.assertEqual([(p["part"], p["status"]) for p in dec["params"]["parts"]],
+                         [("jump_cut", "planned"), ("punch_in", "not_planned"), ("emphasis_captions", "not_planned"), ("sound_effects", "not_asked"), ("end_screen_free", "nothing_to_guard")])
+        trim = next(op for op in ir.doc["video"]["operations"] if op["type"] == "video.trim")
+        keep = trim["keep"]
+        path = str(Path(svc.workspace) / "plans" / "clip.project.json")
+        save_ir(ir, path)
+        out = svc.render(load_ir(path), path, approve=["all"])
+        self.assertIn(out["status"], ("COMPLETED", "REVIEW"), out.get("execution", {}).get("failed_op"))
+        (art,) = [a for a in out["artifacts"] if a["logical_name"].endswith("_delivery_youtube")]
+        dur = float(json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "json", art["path"]], capture_output=True, text=True,
+                                              check=True).stdout)["format"]["duration"])
+        want = sum(e - s for s, e in keep)
+        print(f"youtube pass: kept {keep} = {want:.3f} s of 16 s; delivered {dur:.3f} s")
+        self.assertLess(want, 16.0 - 2.0, "the leading silence is cut")
+        self.assertAlmostEqual(dur, want, delta=0.4)
+
+
 class DeliveryPresetsRealTests(unittest.TestCase):
     """ADR-162 (roadmap step 21) on the real engines: 「キーフィルで2本、1080i59.94相当の尺で」 on a 29.97 fps alpha graphic (QuickTime Animation, 120 frames) is
     planned as a key-fill export and delivered as two ProRes files with 120 frames each at 30000/1001, qc-skill's key / fill check on the pair; the alpha master

@@ -1,0 +1,19 @@
+{
+ "name": "review_clean_edit_takes_zero_revisions",
+ "review": {
+  "trim": "4.8-9.0"
+ },
+ "expect": {
+  "status": "CLEAN",
+  "rounds": 0,
+  "looks": 1,
+  "plan_version": 1,
+  "nudges_to": [],
+  "trim_keep": [
+   [
+    4.8,
+    9.0
+   ]
+  ]
+ }
+}

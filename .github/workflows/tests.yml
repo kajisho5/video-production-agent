@@ -50,6 +50,12 @@ jobs:
       - run: python -m unittest -v tests/test_retakes.py
       # ADR-143: the edit view (the transcript packed to 12 KB, shots, regions, images, provenance; the provider gets the view; word cuts named from it), fake engine + fake provider
       - run: python -m unittest -v tests/test_edit_view.py
+      # ADR-144: self-review at the cuts of a render (boundaries, facts, the brain's verdicts, cut_nudge@1, three rounds), fake engine + fake Skills + fake provider
+      - run: python -m unittest -v tests/test_cut_review.py
+      # ADR-161: the opt-in YouTube editing pass (roadmap step 27): derived requirements, the decision that lists every part with its reason; fakes only
+      - run: python -m unittest -v tests/test_youtube_pass.py
+      # ADR-170: pipeline templates (fake engine; the real-engine class skips without ffmpeg-skill)
+      - run: python -m unittest -v tests/test_templates.py
       # ADR-162: delivery presets (roadmap step 21): key-fill / alpha-master / intermediate / aspect-set targets, the BLOCK that names what is not made, blender alpha mode and passes in the handoff; fakes only
       - run: python -m unittest -v tests/test_delivery_presets.py
       - run: python evals/run.py
