@@ -282,8 +282,10 @@ def recommendation_ranges(params: Any) -> Tuple[str, Any]:
 
 
 # ---- AI context ----------------------------------------------------------------------------------------------------------
-def ai_context(analysis: Any) -> Dict[str, Any]:
-    """What the AI reads to name word ranges: per transcript with word timings, its numbered words as [index, text] (no times)."""
+def ai_context(analysis: Any, view: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """What the AI reads to name word ranges: per transcript with word timings, its numbered words as [index, text] (no times). With an edit view
+    (ADR-143) the words are the view's rows instead, [first_word, last_word, start, text], and the runs it omitted are listed: the AI names ranges
+    from what the view shows, and a range touching an omitted run is refused (decide_word_cut)."""
     out: List[Dict[str, Any]] = []
     for o in getattr(analysis, "observations", []) or []:
         if o.kind != "transcript":
@@ -294,16 +296,25 @@ def ai_context(analysis: Any) -> Dict[str, Any]:
             continue
         if not words:
             continue
-        rec = {"asset_id": o.asset_id, "transcript_id": o.id, "word_count": len(words), "index_source": src,
-               "words": [[w["index"], w["text"]] for w in words[:MAX_CONTEXT_WORDS]]}
-        if len(words) > MAX_CONTEXT_WORDS:
-            rec["truncated_after"] = MAX_CONTEXT_WORDS
+        rec = {"asset_id": o.asset_id, "transcript_id": o.id, "word_count": len(words), "index_source": src}
+        if view is not None:
+            from .edit_view import omitted_words, shown_segments
+            rec["rows"] = shown_segments(view, o.asset_id)
+            rec["omitted"] = omitted_words(view, o.asset_id)
+            rec["edit_view"] = view["id"]
+        else:
+            rec["words"] = [[w["index"], w["text"]] for w in words[:MAX_CONTEXT_WORDS]]
+            if len(words) > MAX_CONTEXT_WORDS:
+                rec["truncated_after"] = MAX_CONTEXT_WORDS
         out.append(rec)
     return {"word_cut": {"intent": AI_INTENT, "rule": RULE_VERSION, "transcripts": out,
                          "params": {"keep_words": [["<first index>", "<last index>"]], "cut_words": [["<first index>", "<last index>"]]},
                          "instructions": ("For intent word_cut give params with exactly one of keep_words (the words that stay) or cut_words (the words that go): "
                                           "inclusive [first_index, last_index] pairs of the 0-based word numbers in transcripts[].words, sorted, not overlapping. "
-                                          "Never give seconds or times; the agent converts the word numbers. Cite the transcript_id in evidence. "
+                                          + ("With an edit view there is no words list: transcripts[].rows are [first_word, last_word, start, text] and the words of a row are numbered first..last "
+                                             "in reading order; transcripts[].omitted are word ranges you were not shown, so name nothing inside them (a range touching them is refused). "
+                                             if view is not None else "")
+                                          + "Never give seconds or times; the agent converts the word numbers. Cite the transcript_id in evidence. "
                                           "One word_cut recommendation per asset.")}}
 
 
@@ -322,6 +333,8 @@ def decide_word_cut(eng: Any, m: Dict[str, Requirement], analysis: Any, inferenc
     req = parse_word_cut_requirements(m)
     if req is None:
         return None
+    from .edit_view import omitted_words, view_for   # ADR-143: with an edit view the AI saw only what the view shows
+    view = view_for(analysis, m)
     reqs = req["requirements"]
     req_ids = [r.id for r in reqs]
     recs = [i for i in inferences if i.kind == ai_prefix + AI_INTENT]
@@ -361,6 +374,12 @@ def decide_word_cut(eng: Any, m: Dict[str, Requirement], analysis: Any, inferenc
                 duration = durations.get(asset_id)
                 derived = derive_ranges(words, raw, mode, duration if duration is not None else (tr.data or {}).get("duration"), req["pre_roll"], req["post_roll"],
                                         untimed=untimed_speech((tr.data or {}).get("segments") or []))
+                if view is not None:
+                    hidden = [o for o in omitted_words(view, asset_id) if any(a <= o[1] and o[0] <= b for a, b in derived["word_ranges"])]
+                    if hidden:
+                        raise WordRangeError(f"the edit view shows no text for words {', '.join(f'{a}-{b}' for a, b in hidden[:4])}: a cut touching them would decide about words the AI did not see")
+                    if mode == "keep":
+                        raise WordRangeError("with an edit view keep_words would decide about every word outside the ranges, including those the view omitted: name cut_words")
                 window = _kept_window(eng.decisions, asset_id, derived["duration"])
                 if window is not None and not any(k[0] < window[1] - 1e-6 and window[0] + 1e-6 < k[1] for k in derived["keep"]):
                     raise WordRangeError(f"the words kept ({derived['keep']}) lie outside the range the other cuts keep ({window[0]}..{window[1]}s): nothing would be left")

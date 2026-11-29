@@ -24,6 +24,7 @@ import re
 from fractions import Fraction
 from typing import Any, Dict, List, Optional, Tuple
 
+from . import retakes as _rt
 from . import selects as _sel
 from . import transcript_edit as _te
 from ..models import Requirement
@@ -107,6 +108,8 @@ CONDENSE_OP = "video.condense"            # decision subject: the approved propo
 CONDENSE_KEY = "edit.condense"            # the proposals file `video-agent propose` wrote
 CONDENSE_APPROVE_KEY = "edit.condense.approve"   # the proposal ids the user approved ("p1,p3" or a list); nothing else is cut
 CONDENSE_KEEP_LABEL = "keep"              # CONDENSE label of the kept ranges (rule keep); every other labelled span is cut, the rest by default cut
+RETAKES_OP = _rt.SUBJECT                  # ADR-160: one decision per retake candidate `video-editing propose` found, from the file `video-agent retakes` wrote
+RETAKES_KEY = _rt.KEY
 TRANSCRIPT_EDIT_OP = _te.SUBJECT          # ADR-123: the user's transcript selection, cut out of the one source it was previewed on
 TRANSCRIPT_EDIT_KEY = _te.KEY
 SEGMENT_CACHE_OP = "video.segment_cache"  # ADR-099: options.segment_cache on every frame-precision CUT of the plan
@@ -133,6 +136,7 @@ REQUIREMENT_KEYS: Dict[str, Tuple[str, ...]] = {
     PUNCH_IN_OP: ("edit.punch_in", "edit.punch_in.scale", "edit.punch_in.subject"),
     # ADR-099: approved cut proposals (the proposals file and the approved ids), the segment cache, AI-generated inputs
     CONDENSE_OP: (CONDENSE_KEY, CONDENSE_APPROVE_KEY),
+    RETAKES_OP: (RETAKES_KEY, _rt.ONLY_KEY),   # ADR-160: the proposals file (and optionally the ids put to the user)
     SELECTS_OP: (SELECTS_KEY,),   # ADR-124: the selects file (every shot kept or rejected with its reasons)
     # ADR-123: the transcript-edit file `video-agent transcript-edit` wrote (the user's selection, placed by the Skills); cut by CONDENSE
     TRANSCRIPT_EDIT_OP: (TRANSCRIPT_EDIT_KEY,),
@@ -462,6 +466,11 @@ def parse_edit_requirements(m: Dict[str, Requirement]) -> Dict[str, Dict[str, An
             p["subject"] = sub
         elif op == CONDENSE_OP:   # ADR-099
             p.update(parse_condense(vals[CONDENSE_KEY], vals.get(CONDENSE_APPROVE_KEY)))
+        elif op == RETAKES_OP:   # ADR-160
+            try:
+                p.update(_rt.parse_requirement(vals[RETAKES_KEY], vals.get(_rt.ONLY_KEY)))
+            except _rt.RetakesError as e:
+                raise EditRequirementError(str(e))
         elif op == SELECTS_OP:   # ADR-124
             try:
                 p.update(_sel.parse_requirement(vals[SELECTS_KEY]))
