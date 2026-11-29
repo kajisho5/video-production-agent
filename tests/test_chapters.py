@@ -134,6 +134,10 @@ class RuleTests(unittest.TestCase):
                 ch.parse_chapter_requirements(reqmap(**bad))
         with self.assertRaises(ValueError):
             ch.check_keys({"delivery.chapters.count": 3})
+        ch.check_keys({ch.MIN_KEY: 30}, base={ch.KEY: True})   # a revision: the switch is the plan's
+        for user, base in (({ch.MIN_KEY: 30}, {}), ({ch.MIN_KEY: 30}, {ch.KEY: False}), ({ch.MIN_KEY: 5}, {ch.KEY: True}), ({ch.KEY: False}, {ch.MIN_KEY: 30})):
+            with self.assertRaises(ValueError, msg=str((user, base))):
+                ch.check_keys(user, base=base)
 
 
 class AdapterTests(unittest.TestCase):
@@ -253,6 +257,19 @@ class PipelineTests(unittest.TestCase):
         doc = load_ir(path).doc
         self.assertNotIn("chapters", doc["delivery"])
         self.assertFalse([s for s in doc["plan"]["steps"] if s["skill"] == ch.SKILL])
+
+    def test_a_revised_minimum_goes_with_the_switch_the_plan_has(self):
+        svc, ir, path = self.plan(_Chapters(THREE))
+        svc.revise(load_ir(path), path, user_requirements={ch.MIN_KEY: 20})   # the plan has delivery.chapters=true: the new minimum is not ambiguous
+        doc = load_ir(path).doc
+        self.assertEqual(doc["delivery"]["chapters"]["min_seconds"], 20.0)
+        self.assertEqual(svc.validate(load_ir(path)).errors, [])
+        with self.assertRaises(ValueError):   # still range-checked
+            svc.revise(load_ir(path), path, user_requirements={ch.MIN_KEY: 5})
+        fresh = pipeline_service(self.tmp)
+        fresh.provider = _Chapters(THREE)
+        with self.assertRaises(ValueError):   # a new plan with the refinement alone is still refused
+            fresh.plan([self.src], "youtube", user_requirements={ch.MIN_KEY: 20}, params={"language": "en"})
 
     def test_a_refused_list_is_recorded_and_nothing_is_written(self):
         svc, ir, _ = self.plan(_Chapters({"chapters": [{"segment": 0, "title": "A"}, {"segment": 5, "title": "B"}], "times": [0, 75]}))
