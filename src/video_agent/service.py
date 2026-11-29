@@ -105,6 +105,7 @@ from .agent.takes import AI_INTENT as TAKE_AI_INTENT, BEAT_KIND, REQUIREMENT_KEY
 from .agent import transcript_edit as transcript_edit_task
 from .agent import chapters as chapters_task
 from .agent import shorts as shorts_task
+from .agent import semantic_delete as semantic_task
 from .agent import edit_view as edit_view_task
 from .agent import word_cut as word_cut_task
 from .agent.subtitles import REQUIREMENT_KEYS as _SUBTITLE_REQUIREMENT_KEYS
@@ -302,6 +303,18 @@ class Service:
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         return {"path": str(out), "document": doc}
+
+    def retakes(self, source: str, transcript: Optional[str] = None, profile: Optional[str] = None, min_confidence: Optional[float] = None,
+                silence: Optional[Dict[str, Any]] = None, static: bool = False, combine: Optional[Dict[str, Any]] = None, output: Optional[str] = None) -> Dict[str, Any]:
+        """ADR-160: retake candidates for one video, presented for the user's approval. Every candidate is computed by video-editing-skill `propose` (this
+        method is `propose` plus the wording of what the user is asked); nothing is computed here and nothing is cut. Returns the proposals file's path, the
+        document, one line per candidate (id, time, label, the quoted words, the Skill's reason and confidence) and the next step: plan with
+        --set edit.retakes=<file>, then approve (or reject) each `video.retake` decision."""
+        from .agent import retakes as retakes_task
+        res = self.propose(source, transcript=transcript, profile=profile, min_confidence=min_confidence, silence=silence, static=static, combine=combine, output=output)
+        return {**res, "lines": retakes_task.lines(res["document"]),
+                "next": f"show these lines to the user; then: plan {source} --set {retakes_task.KEY}={res['path']} and approve each {retakes_task.SUBJECT} decision the "
+                        f"user says yes to (reject the others, then revise); {retakes_task.ONLY_KEY}=p1,p3 puts only some to the user"}
 
     def selects(self, inputs: List[str], opts: Optional[Dict[str, Any]] = None, output: Optional[str] = None, timeout: Optional[float] = None) -> Dict[str, Any]:
         """ADR-124: batch selects. Each clip (a folder or a list, 1-50) is measured by media-analysis-skill (shots, picture, silence, speech) and
@@ -673,7 +686,8 @@ class Service:
             # ADR-109: the AI names words to keep / cut by their number in a transcript with word timings, measured for the requirement
             kinds = list(kinds or []) + ([] if "transcript" in (kinds or []) else ["transcript"])
             params = dict(params or {}, word_timestamps=True)
-        if edit_view_task.requested(user_requirements or {}):
+        if semantic_task.requested(user_requirements or {}) or edit_view_task.requested(user_requirements or {}):
+            # ADR-142: the AI names off-topic / repeated / flubbed words by their number in a transcript with word timings, measured for the requirement
             # ADR-143: the view packs a transcript with word timings (the numbering the AI names cuts by); shots / speech regions / speaker turns are in it only when measured
             kinds = list(kinds or []) + ([] if "transcript" in (kinds or []) else ["transcript"])
             params = dict(params or {}, word_timestamps=True)
@@ -1158,11 +1172,15 @@ class Service:
         inferences += self._ai_inferences(analysis, rules, prior_ai, request_text=request.raw, intent=intent.primary, edit_view=view,
                                           extra_intents=([TAKE_AI_INTENT] if parse_takes_requirements(rm) is not None else [])
                                           + ([word_cut_task.AI_INTENT] if word_cut_task.parse_word_cut_requirements(rm) is not None else [])
+                                          + ([semantic_task.AI_INTENT] if semantic_task.parse_semantic_requirements(rm) is not None else [])
                                           + ([chapters_task.AI_INTENT] if chapters_task.parse_chapter_requirements(rm) is not None else [])
                                           + ([shorts_task.AI_INTENT] if shorts_task.parse_shorts_requirements(rm) is not None else []),
                                           # ADR-109: the numbered words the AI names ranges of (indices and text, never times to write back)
                                           # ADR-137: the numbered segments the AI names chapter starts by
                                           extra_context={**(word_cut_task.ai_context(analysis, view) if word_cut_task.parse_word_cut_requirements(rm) is not None else {}),
+                                                         # ADR-142: the sentences and numbered words the AI names off-topic / repeated / flubbed cuts of
+                                                         **(semantic_task.ai_context(analysis, (semantic_task.parse_semantic_requirements(rm) or {}).get("kinds") or semantic_task.KINDS)
+                                                            if semantic_task.parse_semantic_requirements(rm) is not None else {}),
                                                          **(chapters_task.ai_context(analysis, (chapters_task.parse_chapter_requirements(rm) or {}).get("min_seconds"))
                                                             if chapters_task.parse_chapter_requirements(rm) is not None else {}),
                                                          # ADR-138: the numbered segments (with their ends) the AI names clips by, and the highlight signals
@@ -1173,10 +1191,11 @@ class Service:
                            mic_track_ok=self._mic_track_ok(router, tools) if mic_task.TRACKS_KEY in rm else None)
         dropped: List[Dict[str, Any]] = []
         if suppressed:
-            keys = {(s["subject"], s.get("asset_id")) for s in suppressed}
+            keys = {(s["subject"], s.get("asset_id"), s.get("key")) for s in suppressed}
             keep = []
             for dcs in decisions:
-                if (dcs.subject, dcs.params.get("asset_id")) in keys:
+                # ADR-142: one decision per cut of a source (suppress_key); ADR-160: one per retake candidate (candidate): a rejected one is that one
+                if (dcs.subject, dcs.params.get("asset_id"), dcs.params.get("suppress_key") or dcs.params.get("candidate")) in keys:
                     dropped.append({"subject": dcs.subject, "asset_id": dcs.params.get("asset_id"), "decision": dcs.decision})
                 else:
                     keep.append(dcs)
@@ -1392,6 +1411,18 @@ class Service:
         return {"rejected": done, "reason": reason, "by": who, "plan_version": ir.version, "cited_operations": len(ir.rejected_cited()),
                 "hint": "run `video-agent revise <project>` to produce the next plan version without the rejected operations"}
 
+    @staticmethod
+    def _recorded_requirement_values(old: Dict[str, Any]) -> Dict[str, Any]:
+        """The requirement values the plan was made with, as revise merges them: the recorded preferences, the brief's keys (none once its
+        reading is rejected), then the explicit keys."""
+        args = (old.get("request") or {}).get("args") or {}
+        brief_record = args.get("brief")
+        if brief_record and any(d["status"] == "REJECTED" and d["subject"] == brief_task.SUBJECT for d in old.get("decisions") or []):
+            brief_record = {**brief_record, "rejected": True}
+        recorded_prefs = args.get("preferences") or {}
+        pref_values = {k: (recorded_prefs.get("values") or {})[k] for k in recorded_prefs.get("applied") or [] if k in (recorded_prefs.get("values") or {})}
+        return {**pref_values, **brief_task.values_of(brief_record), **(args.get("requirements") or {})}
+
     def revise(self, ir: ProjectIR, ir_path: str, feedback: str = "", user_requirements: Optional[Dict[str, Any]] = None, who: Optional[str] = None,
                ai_recommendations: Optional[List[Dict[str, Any]]] = None, ai_model: str = "host-chat", editor_timeline: Optional[str] = None,
                editor_subject: Optional[str] = None, scope: Optional[str] = None, scope_by: Optional[str] = None, channel: Optional[str] = None) -> Dict[str, Any]:
@@ -1424,7 +1455,9 @@ class Service:
             raise ValueError("--scope belongs to feedback: give --feedback and / or --set")
         scope_fields = prefs_task.feedback_scope(scope, scope_by, ir.doc["project"].get("channel_id")) if (feedback or user_requirements) else {}
         old = json.loads(json.dumps(ir.doc))
-        _check_requirement_keys(user_requirements or {})
+        # how the new shorts.* / delivery.chapters.* keys go together is checked on the revision's effective keys: a refinement goes with the
+        # switch or count the plan already has (each value is still range-checked); a new plan still needs both
+        _check_requirement_keys(user_requirements or {}, base=self._recorded_requirement_values(old))
         self._check_provider_requirements(user_requirements or {})
         transcribe_task.check_revision((old["request"].get("args") or {}).get("requirements") or {}, user_requirements or {})   # ADR-113: recognition is the plan's
         fb_ids: List[str] = []
@@ -1471,7 +1504,8 @@ class Service:
         if editor_obs is not None:
             analysis.observations.append(editor_obs)
         rejected = [d for d in old["decisions"] if d["status"] == "REJECTED"]
-        suppressed = [{"subject": d["subject"], "asset_id": (d.get("params") or {}).get("asset_id")} for d in rejected]
+        suppressed = [{"subject": d["subject"], "asset_id": (d.get("params") or {}).get("asset_id"),
+                       "key": (d.get("params") or {}).get("suppress_key") or (d.get("params") or {}).get("candidate")} for d in rejected]
         request = Request(raw=raw, received_at=old["request"]["received_at"], channel=old["request"]["channel"],
                           args={**(old["request"].get("args") or {}), "requirements": prev_req, "revised_at": now_iso(), **({"brief": brief_record} if brief_record else {}),
                                 **({"entities": ent_rec} if ent_rec is not None else {})})
@@ -2789,6 +2823,7 @@ _SWITCH_REQUIREMENT_KEYS = frozenset(   # surface (1): what a request asks for
     | set(QC_REFERENCE_KEYS)   # ADR-058: qc.reference_video / qc.reference_metrics / qc.min_*
     | set(_TAKES_REQUIREMENT_KEYS)
     | set(word_cut_task.REQUIREMENT_KEYS)   # ADR-109: edit.word_cut and its pre / post roll
+    | set(semantic_task.REQUIREMENT_KEYS)   # ADR-142: edit.semantic_delete and its kinds / protected terms / the user's instruction
     | set(edit_view_task.REQUIREMENT_KEYS)   # ADR-143: edit_view and its size / pause / images
     | set(_FACE_REQUIREMENT_KEYS)   # ADR-090: edit.redact_faces and its refinements
     | set(mic_task.REQUIREMENT_KEYS)   # ADR-134: audio.microphones, audio.automix(.*), audio.language_tracks(.*)
@@ -2803,9 +2838,9 @@ _FINISHING_REQUIREMENT_KEYS = _SWITCH_REQUIREMENT_KEYS | _POLICY_DEFAULT_KEYS | 
 # is a file path (overlay / joined still (ADR-070) / LUT / graphics image or clip / QC master: only the user names a file the agent may read) and (3) job.* and
 # provider.* (handoffs and tool choice stay explicit). Everything else `--set` takes, a brief may yield.
 _PATH_REQUIREMENT_KEYS = frozenset(set(_THUMBNAIL_PATH_KEYS) | {"edit.overlay", "edit.image_insert", "color.lut", "motion.image", "motion.video", "qc.reference_video",
-                                    "edit.concat.stinger", "edit.condense", "edit.transcript_edit", "edit.selects", "edit.ai_generated", "motion.layer", "motion.themes",
+                                    "edit.concat.stinger", "edit.condense", "edit.retakes", "edit.transcript_edit", "edit.selects", "edit.ai_generated", "motion.layer", "motion.themes",
                                     "subtitle.fonts_dir", "edit.takes.script"} | set(mic_task.PATH_KEYS) | {mic_task.PRESET_KEY})   # ADR-107: the fonts directory   # ADR-102: the layer clip, the theme files   # ADR-099: the stinger, the proposals file, the declared inputs
-BRIEF_REQUIREMENT_KEYS = frozenset((_SWITCH_REQUIREMENT_KEYS - _PATH_REQUIREMENT_KEYS) | {TIMELINE_KEY} | set(chapters_task.REQUIREMENT_KEYS))   # ADR-137: chapters
+BRIEF_REQUIREMENT_KEYS = frozenset((_SWITCH_REQUIREMENT_KEYS - _PATH_REQUIREMENT_KEYS - {semantic_task.EXPLICIT_KEY}) | {TIMELINE_KEY} | set(chapters_task.REQUIREMENT_KEYS))   # ADR-137: chapters; ADR-142: a brief never gives the instruction to remove words
 
 
 def _checkout_root(skill: Any) -> Optional[str]:
@@ -2819,15 +2854,16 @@ def _plan_error(cls: str, code: str, reason: str) -> Dict[str, Any]:
     return {"error_class": cls, "code": code, "recovery_class": None, "retry_helps": False, "fix": ERROR_CLASS_FIX[cls], "tool": None, "op": None, "reason": reason}
 
 
-def _check_requirement_keys(user_requirements: Dict[str, Any]) -> None:
-    """The --set gate shared by plan / revise / a brief's keys: a known prefix, not a dead key, then the per-key checks."""
+def _check_requirement_keys(user_requirements: Dict[str, Any], base: Optional[Dict[str, Any]] = None) -> None:
+    """The --set gate shared by plan / revise / a brief's keys: a known prefix, not a dead key, then the per-key checks. `base` (revise): the
+    requirement values the plan already has, under which the shorts.* and delivery.chapters.* keys are checked together."""
     if offload_task.has_offload_keys(user_requirements or {}):   # ADR-066: the offload of a card folder is its own plan
         raise ValueError(f"{', '.join(sorted(k for k in user_requirements if k.startswith(offload_task.PREFIX)))}: ingest.* keys plan the offload of a card folder; "
                          "give the card folder as the only input (plan the edit on the verified copies afterwards)")
     bad = [k for k in (user_requirements or {}) if not k.startswith(REQUIREMENT_PREFIXES) or k in DEAD_REQUIREMENT_KEYS]
     if bad:
         raise ValueError(f"unknown requirement key(s): {', '.join(bad)}; allowed prefixes: {', '.join(REQUIREMENT_PREFIXES)}")
-    _check_edit_requirements(user_requirements or {})
+    _check_edit_requirements(user_requirements or {}, base)
 
 
 _SWITCH_OR_AUTO = (True, False, "auto")
@@ -2855,7 +2891,7 @@ def _check_precision_conflict(reqs: Dict[str, Any]) -> None:
         raise ValueError(f"edit.segment_cache renders frame-precision cuts; edit.precision={reqs['edit.precision']} asks for another precision (give one of them)")
 
 
-def _check_edit_requirements(user_requirements: Dict[str, Any]) -> None:
+def _check_edit_requirements(user_requirements: Dict[str, Any], base: Optional[Dict[str, Any]] = None) -> None:
     """Explicit `edit.*` requirements are range-checked before any analysis runs (an invalid value is a planning error, not a
     guess and not something a later stage corrects). A key matching one of these 7 namespaces but recognised by neither the
     switch vocabulary nor the policy-default vocabulary above is refused here too -- silently doing nothing is worse than an
@@ -2881,6 +2917,7 @@ def _check_edit_requirements(user_requirements: Dict[str, Any]) -> None:
     qc_checks_task.check_qc_check_values(user_requirements)   # ADR-112: qc.stinger / qc.loop_seam.* each in range (how they go together: on the effective keys)
     parse_takes_requirements(rm)   # ADR-053: edit.takes / its refinements, range-checked before any analysis runs
     word_cut_task.parse_word_cut_requirements(rm)   # ADR-109: edit.word_cut / its rolls, range-checked before any analysis runs
+    semantic_task.parse_semantic_requirements(rm)   # ADR-142: edit.semantic_delete / its kinds, terms and instruction; not together with edit.word_cut
     edit_view_task.parse_view_requirements(rm)   # ADR-143: edit_view / its limits, range-checked before any analysis runs
     check_job_keys(user_requirements)   # ADR-057: job.<skill> names a declared ecosystem job and is a plain switch
     check_nle_keys(user_requirements)   # ADR-089: delivery.nle export | conform, formats from the nle-bridge contract
@@ -2889,8 +2926,8 @@ def _check_edit_requirements(user_requirements: Dict[str, Any]) -> None:
     check_dub_keys(user_requirements)   # ADR-085: dub.* keys known, files present, in the contract's limits, reference only with its consent record
     check_speaker_keys(user_requirements)   # ADR-086: speakers.* keys known, counts as diarization-skill checks them
     measurements_task.check_measurement_keys(user_requirements)   # roadmap step 33: text.* / shots.* / speech_regions.* known, in range, refinements with their switch
-    shorts_task.check_keys(user_requirements)   # ADR-138: shorts.* known, a count, a platform with a vertical preset, lengths in range
-    chapters_task.check_keys(user_requirements)   # ADR-137: delivery.chapters / its minimum, a switch, in range
+    shorts_task.check_keys(user_requirements, base)   # ADR-138: shorts.* known, a count, a platform with a vertical preset, lengths in range
+    chapters_task.check_keys(user_requirements, base)   # ADR-137: delivery.chapters / its minimum, a switch, in range
     edit_view_task.check_keys(user_requirements)   # ADR-143: edit_view and its limits known, a switch, in range
     check_publish_keys(user_requirements)   # ADR-087: publish.* keys known, an implemented platform, the fields / privacy it takes
     check_slide_keys(user_requirements)   # ADR-091: slides.* keys known, in range, the deck an existing file of a type slide-sync imports

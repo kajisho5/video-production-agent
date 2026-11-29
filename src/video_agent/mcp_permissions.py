@@ -48,7 +48,7 @@ TOOL_CLASSES: Dict[str, str] = {
     "doctor": READ, "skills": READ, "brief": READ, "corrections": READ, "validate": READ, "explain": READ, "diff": READ,
     "check": READ, "artifacts": READ, "preflight": READ, "status": READ,   # ADR-140: a job's progress and error class
     "plan": WRITE, "revise": WRITE, "approve": WRITE, "reject": WRITE, "preferences": WRITE, "render": WRITE, "transcript_edit": WRITE,
-    "selects": WRITE, "edit_view": WRITE,   # ADR-143: writes the view and its images under the workspace (new files; a view of the same content has the same name)
+    "selects": WRITE, "retakes": WRITE, "edit_view": WRITE,   # ADR-143: edit_view writes the view and its images under the workspace (new files; a view of the same content has the same name)
     # ADR-128: the entity memory. list / suggest read; add / edit / import write the store (a new version of the agent's own file); export writes a
     # file when given one; remove deletes an entity (always previewed and confirmed); import with replace can delete many
     "entities_list": READ, "entities_suggest": READ, "entities_add": WRITE, "entities_edit": WRITE, "entities_import": WRITE, "entities_export": READ,
@@ -56,7 +56,7 @@ TOOL_CLASSES: Dict[str, str] = {
     # ADR-129: smart rename. preview reads (ingest rename plan writes nothing); apply and undo rename files: always previewed and confirmed
     "rename_preview": READ, "rename_apply": DESTRUCTIVE, "rename_undo": DESTRUCTIVE,
 }
-ESCALATES: Dict[str, Tuple[str, ...]] = {"plan": (DESTRUCTIVE, PUBLISH), "revise": (PUBLISH,), "render": (PUBLISH,), "transcript_edit": (DESTRUCTIVE,), "selects": (DESTRUCTIVE,), "edit_view": (DESTRUCTIVE,),
+ESCALATES: Dict[str, Tuple[str, ...]] = {"plan": (DESTRUCTIVE, PUBLISH), "revise": (PUBLISH,), "render": (PUBLISH,), "transcript_edit": (DESTRUCTIVE,), "selects": (DESTRUCTIVE,), "retakes": (DESTRUCTIVE,), "edit_view": (DESTRUCTIVE,),
                                           "entities_import": (DESTRUCTIVE,), "entities_export": (WRITE, DESTRUCTIVE)}
 
 
@@ -270,6 +270,14 @@ def classify(name: str, args: Mapping[str, Any], perms: Permissions, workspace: 
                 if os.path.lexists(out):
                     item.update(_file_facts(out))
                 raise_to(DESTRUCTIVE, item)
+    elif name == "retakes":
+        source = args.get("input")
+        if source:
+            out = str(args.get("output") or Path(workspace) / "proposals" / f"{Path(str(source)).stem}.proposals.json")
+            call.writes.append(out)
+            if os.path.lexists(out):
+                raise_to(DESTRUCTIVE, {"action": "overwrite", **_file_facts(out),
+                                       "detail": "a proposals file of this input exists; new candidates replace it (a plan's edit.retakes may point to it)"})
     elif name == "selects":
         out = str(args.get("output") or Path(workspace) / "selects" / "selects.json")
         call.writes.append(out)

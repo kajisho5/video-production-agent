@@ -190,6 +190,18 @@ TOOLS: List[Dict[str, Any]] = [
          "min_shot": {"type": "number", "description": "shortest usable shot in seconds (default 1.0)"},
          "reject_dead_air": {"type": "boolean", "description": "reject silent / speechless shots (default: flagged only)"},
          "output": {"type": "string", "description": "where to write the selects file"}}}},
+    {"name": "retakes", "description": (
+        "Retake candidates for one video (preview only): video-editing-skill `propose` finds repeats, restarts, fragments and fillers in a transcript and silent / "
+        "static spans in the picture; this tool lists each with its quoted words, time, reason and confidence. Nothing is cut and nothing is computed here. "
+        "Show the user the returned lines and ask which they want gone; only after their yes call `plan` with set {\"edit.retakes\": <path>} (optionally "
+        "\"edit.retakes.only\": \"p1,p3\"), then `approve` the video.retake decisions they accepted and `reject` the rest. Never choose candidates yourself."),
+     "inputSchema": {"type": "object", "required": ["input"], "properties": {
+         "input": {"type": "string", "description": "the video file"},
+         "transcript": {"type": "string", "description": "JSON {words: [{word, start, end}]} of the input: repeats, restarts, fragments, fillers"},
+         "language": {"type": "string", "description": "the transcript's language profile (en default, ja)"}, "min_confidence": {"type": "number"},
+         "silence": {"type": "boolean", "description": "also list silent spans"}, "silence_threshold": {"type": "number", "description": "dB (-90..-5)"},
+         "silence_min": {"type": "number", "description": "seconds (>= 0.05)"}, "static": {"type": "boolean", "description": "also list spans without motion"},
+         "combine": {"type": "string", "enum": ["and", "or"]}, "output": {"type": "string", "description": "where to write the proposals file"}}}},
     {"name": "transcript_edit", "description": (
         "Preview a transcript edit: the user names words (index ranges) or sentences (segment ids) of the transcript to remove, or to keep. "
         "transcription-skill finds their times and gaps, video-editing-skill places each cut on silence and on a frame and retimes the "
@@ -380,6 +392,13 @@ def tool_argv(name: str, a: Dict[str, Any], tmpdir: str) -> List[str]:
         options = [*opt("--max-duration", "max_duration"), *opt("--min-score", "min_score"), *opt("--max-blur", "max_blur"), *opt("--max-jitter", "max_jitter"),
                    *opt("--min-shot", "min_shot"), *(["--reject-dead-air"] if a.get("reject_dead_air") else []), *opt("--output", "output")]
         return cmd("selects", options, [str(x) for x in ins])
+    if name == "retakes":   # ADR-160: a preview; the cut needs plan + approve
+        if not (a.get("transcript") or a.get("silence") or a.get("static") or a.get("silence_threshold") is not None or a.get("silence_min") is not None):
+            raise ValueError("retakes: give 'transcript' and / or 'silence' / 'static'")
+        options = [*opt("--transcript", "transcript"), *opt("--language", "language"), *opt("--min-confidence", "min_confidence"), *(["--silence"] if a.get("silence") else []),
+                   *opt("--silence-threshold", "silence_threshold"), *opt("--silence-min", "silence_min"), *(["--static"] if a.get("static") else []),
+                   *opt("--combine", "combine"), *opt("--output", "output")]
+        return cmd("retakes", options, [need("input")])
     if name == "transcript_edit":   # ADR-123: a preview; the cut needs plan + approve
         mode = a.get("mode")
         if mode not in ("remove", "keep"):
