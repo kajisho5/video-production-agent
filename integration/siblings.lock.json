@@ -11,10 +11,10 @@
     },
     "audio-production": {
       "repo": "kajisho5/audio-production-skill",
-      "tag": "v1.5.1",
-      "sha": "c061be49983a3c3fda8ab9a8a6c949d2daa9189c",
-      "version": "1.5.1",
-      "pin": "src/video_agent/tools/audio_production/contract_1.5.1.json"
+      "tag": "v1.6.0",
+      "sha": "41663792a5fc584b489541cbf6d1042475a6f695",
+      "version": "1.6.0",
+      "pin": "src/video_agent/tools/audio_production/contract_1.6.0.json"
     },
     "blender": {
       "repo": "kajisho5/blender-skill",
@@ -53,10 +53,10 @@
     },
     "hyperframes": {
       "repo": "kajisho5/hyperframes-skill",
-      "tag": "v0.15.0",
-      "sha": "d4e547d5fa9c6d3510a7c394d1d4582763eeb29b",
-      "version": "0.15.0",
-      "pin": "src/video_agent/skills/pins/hyperframes-skill_0.15.0.json"
+      "tag": "v0.15.2",
+      "sha": "e71726f01211b41c2de51e9d04b2f32cf20e8683",
+      "version": "0.15.2",
+      "pin": "src/video_agent/skills/pins/hyperframes-skill_0.15.2.json"
     },
     "imagemagick": {
       "repo": "kajisho5/imagemagick-skill",
@@ -109,10 +109,10 @@
     },
     "remotion-ffmpeg": {
       "repo": "kajisho5/remotion-ffmpeg-skill",
-      "tag": "v0.19.0",
-      "sha": "82bf1d3f85fd2507b9a7174dad9e4591954059ab",
-      "version": "0.19.0",
-      "pin": "src/video_agent/tools/remotion/contract_0.19.0.json"
+      "tag": "v0.21.0",
+      "sha": "3b68fdb2224765e8249e0ead079737e992028296",
+      "version": "0.21.0",
+      "pin": "src/video_agent/tools/remotion/contract_0.21.0.json"
     },
     "slide-sync": {
       "repo": "kajisho5/slide-sync-skill",
@@ -151,10 +151,10 @@
     },
     "video-editing": {
       "repo": "kajisho5/video-editing-skill",
-      "tag": "v0.9.1",
-      "sha": "3ebdaa8e4cdae227b3f8b1a25f7d967e9febabb5",
-      "version": "0.9.1",
-      "pin": "src/video_agent/tools/video_editing/contract_0.9.1.json"
+      "tag": "v0.10.0",
+      "sha": "aa3cc6fcc7fdebdf0c7b6aa2334904c751f05d44",
+      "version": "0.10.0",
+      "pin": "src/video_agent/tools/video_editing/contract_0.10.0.json"
     },
     "voice-enhance": {
       "repo": "kajisho5/voice-enhance-skill",
