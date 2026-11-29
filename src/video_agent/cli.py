@@ -462,6 +462,19 @@ def cmd_brief(args, svc: Service) -> int:
     return 0
 
 
+def cmd_view(args, svc: Service) -> int:
+    """ADR-143: the edit view of a plan as an Artifact (the compact text the AI reads, and the contact sheet and shot frames made with ffmpeg-skill look)."""
+    ir = load_ir(args.project)
+    res = svc.edit_view(ir, args.project, images=not args.no_images, output=args.output, max_bytes=args.max_bytes, pause=args.pause, image_limit=args.images)
+    if args.json:
+        _print({k: v for k, v in res.items() if k != "view"} | {"view": res["view"]}, True)
+        return 0
+    print(f"edit view {res['view_id']}: {res['bytes']} of {res['limit']} bytes -> {res['path']} (artifact {res['artifact_id']}); images made {res['images_made']}")
+    for f in res["images_failed"]:
+        print(f"  image {f['id']} not made: {f['error']}")
+    return 0
+
+
 def cmd_validate(args, svc: Service) -> int:
     ir = load_ir(args.project)
     rep = svc.validate(ir, check_paths=not args.no_paths)
@@ -1412,6 +1425,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--brief-requirements", metavar="FILE", help="the chat model's JSON answer to the brief")
     p.add_argument("--ai-model", help="name of the chat model, recorded in provenance (default host-chat)")
     p.set_defaults(fn=cmd_brief)
+    p = sub.add_parser("view", help="write the plan's edit view (the compact text the AI reads, with contact sheet and shot frames) as an artifact (ADR-143)")
+    p.add_argument("project"); p.add_argument("--no-images", action="store_true", help="the text only: do not run ffmpeg-skill look")
+    p.add_argument("--max-bytes", type=int, help="size limit of the text (default: the plan's edit_view.max_bytes, else 12288)")
+    p.add_argument("--pause", type=float, help="seconds of silence one speaker's segments are merged across (default 1.0)")
+    p.add_argument("--images", type=int, help="the most image files to make (default 12; 0 = none)")
+    p.add_argument("-o", "--output", help="where to write the view (default <workspace>/edit_views/<view id>/<view id>.edit-view.json)")
+    p.set_defaults(fn=cmd_view)
     p = sub.add_parser("validate", help="validate a Project IR (schema, semantics, capabilities)")
     p.add_argument("project"); p.add_argument("--no-paths", action="store_true", help="do not require asset paths to exist")
     p.set_defaults(fn=cmd_validate)

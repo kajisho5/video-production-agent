@@ -48,6 +48,8 @@ jobs:
       - run: python -m unittest -v tests/test_semantic_delete.py
       # ADR-160: retake candidates (roadmap step 35): presented with their quoted words, one CONFIRM decision each, the approved ones cut; fakes only
       - run: python -m unittest -v tests/test_retakes.py
+      # ADR-143: the edit view (the transcript packed to 12 KB, shots, regions, images, provenance; the provider gets the view; word cuts named from it), fake engine + fake provider
+      - run: python -m unittest -v tests/test_edit_view.py
       - run: python evals/run.py
   integration:
     # ADR-117: the real-Skill suite (.github/workflows/integration.yml), with every sibling Skill at the release its pin was taken from

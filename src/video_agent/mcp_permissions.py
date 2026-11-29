@@ -48,7 +48,7 @@ TOOL_CLASSES: Dict[str, str] = {
     "doctor": READ, "skills": READ, "brief": READ, "corrections": READ, "validate": READ, "explain": READ, "diff": READ,
     "check": READ, "artifacts": READ, "preflight": READ, "status": READ,   # ADR-140: a job's progress and error class
     "plan": WRITE, "revise": WRITE, "approve": WRITE, "reject": WRITE, "preferences": WRITE, "render": WRITE, "transcript_edit": WRITE,
-    "selects": WRITE, "retakes": WRITE,
+    "selects": WRITE, "retakes": WRITE, "edit_view": WRITE,   # ADR-143: edit_view writes the view and its images under the workspace (new files; a view of the same content has the same name)
     # ADR-128: the entity memory. list / suggest read; add / edit / import write the store (a new version of the agent's own file); export writes a
     # file when given one; remove deletes an entity (always previewed and confirmed); import with replace can delete many
     "entities_list": READ, "entities_suggest": READ, "entities_add": WRITE, "entities_edit": WRITE, "entities_import": WRITE, "entities_export": READ,
@@ -56,7 +56,7 @@ TOOL_CLASSES: Dict[str, str] = {
     # ADR-129: smart rename. preview reads (ingest rename plan writes nothing); apply and undo rename files: always previewed and confirmed
     "rename_preview": READ, "rename_apply": DESTRUCTIVE, "rename_undo": DESTRUCTIVE,
 }
-ESCALATES: Dict[str, Tuple[str, ...]] = {"plan": (DESTRUCTIVE, PUBLISH), "revise": (PUBLISH,), "render": (PUBLISH,), "transcript_edit": (DESTRUCTIVE,), "selects": (DESTRUCTIVE,), "retakes": (DESTRUCTIVE,),
+ESCALATES: Dict[str, Tuple[str, ...]] = {"plan": (DESTRUCTIVE, PUBLISH), "revise": (PUBLISH,), "render": (PUBLISH,), "transcript_edit": (DESTRUCTIVE,), "selects": (DESTRUCTIVE,), "retakes": (DESTRUCTIVE,), "edit_view": (DESTRUCTIVE,),
                                           "entities_import": (DESTRUCTIVE,), "entities_export": (WRITE, DESTRUCTIVE)}
 
 
@@ -284,6 +284,12 @@ def classify(name: str, args: Mapping[str, Any], perms: Permissions, workspace: 
         if os.path.lexists(out):
             raise_to(DESTRUCTIVE, {"action": "overwrite", **_file_facts(out),
                                    "detail": "a selects file exists here; a new batch replaces it (a plan's edit.selects may point to it)"})
+    elif name == "edit_view":
+        if args.get("output"):
+            out = str(args["output"])
+            call.writes.append(out)
+            if os.path.lexists(out):
+                raise_to(DESTRUCTIVE, {"action": "overwrite", **_file_facts(out), "detail": "a file exists at this path; the new view replaces it"})
     elif name == "preferences":
         if (args.get("action") or "list") in ("list", "show", "diff"):
             call.cls = READ

@@ -276,6 +276,43 @@ def _semantic_case(case: dict) -> dict:
     return {"case": case["name"], "ok": not failures, "failures": failures}
 
 
+def _view_case(case: dict) -> dict:
+    """ADR-143: the edit view of a 30-minute talk (hundreds of KB of transcript, a shot table, speech regions) is at most 12 KB with provenance, keeps the
+    repeated sentences and the figures whole, plans its images, and a brain reading it names the same repeated sentences as one reading the full transcript."""
+    from test_edit_view import REPEATS, analysis_of, repeat_cuts, rows_of
+    from video_agent.agent import edit_view as ev
+    vc = case["view"]
+    an, segments = analysis_of(minutes=int(vc.get("minutes", 30)))
+    exp, failures = case["expect"], []
+    view = ev.build_view(an, vc.get("params") or {})
+    raw = len(json.dumps(segments, ensure_ascii=False).encode("utf-8"))
+    if view["bytes"] > exp["max_bytes"]:
+        failures.append(f"the view is {view['bytes']} bytes, over {exp['max_bytes']}")
+    if raw < exp.get("raw_at_least", 0):
+        failures.append(f"the fixture's transcript is only {raw} bytes")
+    first = 0
+    full_rows = []
+    for s in segments:
+        k = len(s["words"])
+        full_rows.append((first, first + k - 1, s["text"]))
+        first += k
+    shown = [(r[0], r[1], r[3]) for r in rows_of(view) if r[3] is not None]
+    want, got = repeat_cuts(full_rows), repeat_cuts(shown)
+    if want != got or len(want) != len(REPEATS):
+        failures.append(f"cuts from the view {got} != cuts from the full transcript {want}")
+    errs = ev.check_view(view, [o.id for o in an.observations])
+    if errs:
+        failures.append(f"view invalid: {errs}")
+    if json.dumps(ev.build_view(an, vc.get("params") or {}), sort_keys=True) != json.dumps(view, sort_keys=True):
+        failures.append("the view is not deterministic")
+    kinds = sorted({o["kind"] for o in view["provenance"]["observations"]})
+    if kinds != exp.get("provenance_kinds", kinds):
+        failures.append(f"provenance kinds {kinds} != {exp['provenance_kinds']}")
+    if len(view["assets"][0].get("images") or []) < exp.get("images_planned_at_least", 0):
+        failures.append("fewer images planned than expected")
+    return {"case": case["name"], "ok": not failures, "failures": failures}
+
+
 def _offload_case(case: dict) -> dict:
     """ADR-066: a card folder → an offload plan that copies nothing and waits for a CONFIRM, then (approved) ingest-skill's copy to the
     named destinations through the fake `ingest` process, and the copy's inventory as new assets with OBSERVED observations; or, when
@@ -465,6 +502,8 @@ def run_case(case: dict) -> dict:
         return _offload_case(case)
     if case.get("semantic") is not None:   # ADR-142: semantic deletion through a fake AI provider
         return _semantic_case(case)
+    if case.get("view") is not None:   # ADR-143: the edit view of a long talk
+        return _view_case(case)
     if case.get("faces") is not None:   # ADR-090: face tracks through the fake detection-skill, blurred after approval
         return _faces_case(case)
     if case.get("speakers") is not None:   # ADR-086: speaker turns through the fake diarization-skill

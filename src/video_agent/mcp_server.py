@@ -139,6 +139,14 @@ TOOLS: List[Dict[str, Any]] = [
      "inputSchema": {"type": "object", "required": ["folder"], "properties": {"folder": _STR, "undo": {"type": "string", "description": "an ingest-rename/<time>.json file"}}}},
     {"name": "corrections", "description": "Corrections per minute of a project per plan version, vs. the previous version and the channel's recent average. A report only.",
      "inputSchema": {"type": "object", "required": ["project"], "properties": {"project": _PROJECT}}},
+    {"name": "edit_view", "description": (
+        "Write the plan's edit view as an artifact: the compact text of the job (the transcript packed to about 12 KB with times, fillers marked and "
+        "omitted runs shown as gaps; the shot list; speech regions; speaker turns) and the contact sheet and shot frames ffmpeg-skill look made for it. "
+        "Read the text, and Read the image files it names, instead of the raw transcript. Change nothing in the plan."),
+     "inputSchema": {"type": "object", "required": ["project"], "properties": {
+         "project": _PROJECT, "images": {"type": "integer", "description": "the most image files to make (default 12; 0 = text only)"},
+         "max_bytes": {"type": "integer", "description": "size limit of the text (default 12288)"}, "pause": {"type": "number", "description": "seconds of silence segments of one speaker are merged across (default 1.0)"},
+         "output": {"type": "string", "description": "where to write the view (default <workspace>/edit_views/...)"}}}},
     {"name": "validate", "description": "Validate a Project IR (schema, semantics, capabilities).",
      "inputSchema": {"type": "object", "required": ["project"], "properties": {"project": _PROJECT}}},
     {"name": "explain", "description": "Why was this decided: reason, evidence, alternatives, AI provenance. Without decision: every decision.",
@@ -357,6 +365,9 @@ def tool_argv(name: str, a: Dict[str, Any], tmpdir: str) -> List[str]:
         return cmd("corrections", [], [need("project")])
     if name in ("validate", "diff"):
         return cmd(name, [], [need("project")])
+    if name == "edit_view":   # ADR-143: writes the view and its images under the workspace; the plan is not changed
+        return cmd("view", [*(["--no-images"] if a.get("images") == 0 else []), *opt("--max-bytes", "max_bytes"), *opt("--pause", "pause"),
+                            *([f"--images={a['images']}"] if isinstance(a.get("images"), int) and a["images"] > 0 else []), *opt("--output", "output")], [need("project")])
     if name == "explain":
         return cmd("explain", [*opt("--decision", "decision"), *(["--pipeline"] if a.get("pipeline") else [])], [need("project")])
     if name == "approve":
