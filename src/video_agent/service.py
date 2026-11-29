@@ -2855,7 +2855,7 @@ class Service:
                     rows.append({"logical": f"{logical}_key", "type": t.get("artifact_type", "MASTER"), "sources": list(subject["sources"]), "format": "key-fill:key", "target": f"{t['id']}_key",
                                  "target_decision_ids": list(t.get("decision_ids") or [])})
             for o in d["plan"].get("outputs") or []:   # finishing outputs of the subject (ADR-031): the subtitle sidecar and the thumbnail; the editor timeline (ADR-052)
-                if o.get("role") in ("CAPTIONS", "THUMBNAIL", "THUMBNAIL_LAYERS", "TIMELINE", mic_task.TRACKS_ROLE) and (o.get("expected") or {}).get("source") == asset_id and o["logical"] in paths:
+                if o.get("role") in ("CAPTIONS", "THUMBNAIL", "THUMBNAIL_LAYERS", "NLE_LAYERS", "TIMELINE", mic_task.TRACKS_ROLE) and (o.get("expected") or {}).get("source") == asset_id and o["logical"] in paths:
                     rows.append({"logical": o["logical"], "type": o["role"], "sources": list(subject["sources"]), "format": o.get("format") or "", "target": o["role"].lower()})
         for row in rows:
             logical, t = row["logical"], {"id": row["target"], "preset": row["format"], "artifact_type": row["type"]}
@@ -2869,7 +2869,7 @@ class Service:
                 art_qa = "FAIL" if "FAIL" in statuses else ("WARN" if "WARN" in statuses else ("PASS" if items else "UNKNOWN"))
                 # the gate covers deliverables and sidecars by their own reports (no admitted report → FAIL, never promoted on silence); a thumbnail is
                 # covered only as a member of its deliverable set (ADR-065), a timeline not at all
-                qc_verdict: Optional[str] = qc_verdict_of(items, gated=row["type"] not in ("THUMBNAIL", "THUMBNAIL_LAYERS", "TIMELINE", mic_task.TRACKS_ROLE)) if qc_enabled else None
+                qc_verdict: Optional[str] = qc_verdict_of(items, gated=row["type"] not in ("THUMBNAIL", "THUMBNAIL_LAYERS", "NLE_LAYERS", "TIMELINE", mic_task.TRACKS_ROLE)) if qc_enabled else None
                 exp = next((o for o in ops if o.skill in ("delivery_export", "subtitle_generation", "timeline_export", mic_task.TRACKS_SKILL) + THUMBNAIL_SKILLS and logical in o.outputs), None)
                 # a no-preset deliverable is an alias (compiler.delivery(): "the last processed intermediate
                 # is the deliverable") — no op names `logical` itself, so also credit whichever real op's

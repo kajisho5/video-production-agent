@@ -84,6 +84,10 @@ def extract_requirements(request: Request, profile: Profile, rules: RuleSet) -> 
     if named and dp.KEY not in seen:
         reqs.append(Requirement(key=dp.KEY, value=named if len(named) > 1 else named[0], provenance="USER", source="request-text"))
         seen.add(dp.KEY)
+    # ADR-175: `nle-layers` implies the Remotion Skill's layers on the composition the user named and the editor timeline of the cut (a key the user gave stays theirs)
+    for r in dp.derived(reqs):
+        reqs.append(r)
+        seen.add(r.key)
     # ADR-134: "automix" / 「自動ミックス」 / "interpreter tracks" / 「通訳トラック」 in the request text, only for a clip whose microphones are declared
     # (without them the phrase names nothing the plan could do, and is left alone)
     if request.raw and MICS_KEY in seen:

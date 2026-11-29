@@ -17,6 +17,7 @@ from ..artifacts import artifact_id
 from ..media.analysis import loudness_facts, probe_facts
 from ..models import Incident, ToolResult
 from ..tools.base import ToolAdapter, ToolError
+from ..tools.remotion.adapter import LAYERS_SCHEMA
 
 
 @dataclass
@@ -189,9 +190,10 @@ def run_qa(adapter: ToolAdapter, ir_doc: Dict[str, Any], paths: Dict[str, str], 
         if subject.get("filler_sources") and not filler_unknown:
             # ADR-072: the plan's length is an upper bound where fillers were removed; the Skill reported what it removed (its own ranges)
             kept = round(kept - sum(float(removed_by_filler[a]) for a in subject["filler_sources"]), 3)
-        target_lufs = subject["target_lufs"]
+        plan_lufs = subject["target_lufs"]
         for t in ir_doc["delivery"]["targets"]:
             art = f"{asset_id}_delivery_{t['id']}"
+            target_lufs = float((t.get("loudness") or {}).get("lufs", plan_lufs)) if t.get("loudness") else plan_lufs   # ADR-176: a loudness version is measured against its own target
             # a no-preset target has no alias path unless something upstream changed the subject; when the
             # user asked for the QC gate specifically, `execution/compiler.py`'s `qc_gate()` still measured
             # the subject's own (unchanged) media directly, so QA must look there too or a real, already-admitted
@@ -288,11 +290,11 @@ def run_qa(adapter: ToolAdapter, ir_doc: Dict[str, Any], paths: Dict[str, str], 
                     elif m.ok:
                         rep.items.append(QAItem("audio", "silence", "WARN", "silent", "programme audio", artifact=art))
                         rep.incidents.append(Incident(type="UNEXPECTED_SILENCE", severity="HIGH", start=0.0, end=p.get("duration"), evidence=[art], possible_cause="output audio is silent", recommended_action="verify the source track and the audio mapping"))
-            if "delivery" in required and t.get("preset"):
+            if "delivery" in required and (t.get("preset") or t.get("loudness")):
                 rep.items.extend(export_verification_items(export_by_artifact.get(art), art, rep.incidents))
                 cr = check_by_artifact.get(art)
                 if cr is None or not cr.data.get("checks"):
-                    cr = measure(tools["delivery_check"], {"input": path, "platform": t.get("platform", "custom")})
+                    cr = measure(tools["delivery_check"], {"input": path, "platform": t.get("platform", "custom"), **({"lufs": t["loudness"]["lufs"], "tp": t["loudness"]["tp"]} if t.get("loudness") else {})})
                 if cr and cr.data.get("checks"):
                     for row in cr.data["checks"]:
                         rep.items.append(QAItem("delivery", row["check"], row["status"], row["value"], row["expected"], kind=row.get("kind", "format"), fix_hint=row.get("fix", ""), artifact=art))
@@ -320,7 +322,7 @@ def run_qa(adapter: ToolAdapter, ir_doc: Dict[str, Any], paths: Dict[str, str], 
                     rep.items.append(QAItem("visual", "contact_sheet", "PASS", sheet, "generated for human review", artifact=art))
         # finishing outputs of the subject (ADR-031): the subtitle sidecar (cue count as planned, well-formed) and the thumbnail (a non-empty image of the planned format)
         for o in (ir_doc.get("plan") or {}).get("outputs") or []:
-            if (o.get("expected") or {}).get("source") != asset_id or o.get("role") not in ("CAPTIONS", "THUMBNAIL", "THUMBNAIL_LAYERS", "TIMELINE"):
+            if (o.get("expected") or {}).get("source") != asset_id or o.get("role") not in ("CAPTIONS", "THUMBNAIL", "THUMBNAIL_LAYERS", "NLE_LAYERS", "TIMELINE"):
                 continue
             art = o["logical"]
             path = paths.get(art)
@@ -337,6 +339,8 @@ def run_qa(adapter: ToolAdapter, ir_doc: Dict[str, Any], paths: Dict[str, str], 
                 qc_items(art, path, "subtitle")
             elif o["role"] == "TIMELINE":   # ADR-052: the timeline document the agent itself reads back (the clip count of an OTIO file)
                 rep.items.extend(_timeline_items(art, path, o))
+            elif o["role"] == "NLE_LAYERS":   # ADR-175: the alpha layer files of the manifest, read back from disk
+                rep.items.extend(_nle_layers_items(art, path, paths.get(str((o.get("expected") or {}).get("composite") or "")), results))
             elif o["role"] == "THUMBNAIL_LAYERS":   # ADR-104: every layer the manifest names is on disk with its sha256
                 rep.items.extend(_layers_items(art, path))
             else:
@@ -348,6 +352,28 @@ def run_qa(adapter: ToolAdapter, ir_doc: Dict[str, Any], paths: Dict[str, str], 
     for doc in (ir_doc.get("qa") or {}).get("documents") or []:
         rep.items.extend(document_items(doc, (documents or {}).get(doc["id"]), rep))
     return rep
+
+
+def _nle_layers_items(art: str, path: str, composite: Optional[str], results: List[ToolResult]) -> List[QAItem]:
+    """ADR-175: the layers manifest (the Remotion Skill's layers@1) read back by the agent: it is that schema, every layer file it names is on disk, and all layers
+    state the frame count and frame rate of the manifest (the adapter admitted the files: ProRes 4444 with an alpha plane inside `<render>.layers/`). The frame count
+    of the composite is the manifest's `frames` as the Skill verified it against its timeline; this agent does not decode the layers (no pixel check of them)."""
+    try:
+        doc = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return [QAItem("delivery", "nle_layers", "FAIL", "unreadable", f"a {LAYERS_SCHEMA} manifest", artifact=art)]
+    rows = [x for x in doc.get("layers") or [] if isinstance(x, dict)]
+    missing = [os.path.basename(str(x.get("file"))) for x in rows if not x.get("file") or not os.path.isfile(str(x["file"]))]
+    odd = [str(x.get("group")) for x in rows if x.get("frames") != doc.get("frames")]
+    ok = doc.get("schema") == LAYERS_SCHEMA and bool(rows) and not missing and not odd
+    items = [QAItem("delivery", "nle_layers", "PASS" if ok else "FAIL", f"{len(rows)} layer(s) of {doc.get('frames')} frames at {doc.get('fps')} fps" + (f", missing {missing}" if missing else "") + (f", frames differ in {odd}" if odd else ""),
+                    "every layer file on disk, all with the manifest's frame count", artifact=art, fix_hint="" if ok else "render the layers again")]
+    comp = next((as_comp for r in results or [] if r.ok and isinstance(r.data, dict) and (as_comp := (r.data.get("layers") or {}).get("composite"))), None)
+    if comp and composite:
+        same = os.path.realpath(str(comp)) == os.path.realpath(composite)
+        items.append(QAItem("delivery", "nle_layers_composite", "PASS" if same else "FAIL", os.path.basename(str(comp)), os.path.basename(composite), artifact=art,
+                            fix_hint="" if same else "the manifest names another composite than the planned render"))
+    return items
 
 
 def _layers_items(art: str, path: str) -> List[QAItem]:

@@ -1,6 +1,6 @@
 """ADR-162 (roadmap step 21): delivery presets for broadcast and NLE on the fake engine and the fake qc-skill: key-fill (two files, the same frames, a qc
-key / fill check), alpha-master, intermediate and aspect-set targets, a BLOCK that names what this agent cannot make (nle-layers, loudness-set, a PNG
-sequence), and blender-skill's alpha mode and passes in the render_3d handoff. tests/test_integration.py::DeliveryPresetsRealTests runs them on the real engines."""
+key / fill check), alpha-master, intermediate and aspect-set targets, a BLOCK that names what this agent cannot make (a PNG sequence; nle-layers without a
+Remotion project: ADR-175, loudness-set: ADR-176, tests/test_nle_layers_loudness_set.py), and blender-skill's alpha mode and passes in the render_3d handoff. tests/test_integration.py::DeliveryPresetsRealTests runs them on the real engines."""
 from __future__ import annotations
 
 import json
@@ -138,16 +138,17 @@ class PlanTests(unittest.TestCase):
 
     def test_what_the_agent_cannot_make_is_named_not_dropped(self):
         svc = self._svc()
-        ir = svc.plan([self.alpha], "generic", request_text="レイヤー別で", user_requirements={"delivery.preset.codec": "png-sequence"} if False else None)
-        blk = next(x for x in ir.doc["decisions"] if x["subject"] == "delivery_preset.nle-layers")
+        ir = svc.plan([self.alpha], "generic", request_text="レイヤー別で")
+        blk = next(x for x in ir.doc["decisions"] if x["subject"] == "delivery_preset.nle-layers")   # ADR-175: it needs the user's Remotion project; no longer unsupported
         self.assertEqual(blk["approval"], "BLOCK")
-        for word in ("render --layers", "options.layer_export", "--alpha-mode", "--passes", "job.render_3d"):
+        for word in ("pipeline --layers", "remotion.comp", "remotion.project", "options.layer_export", "job.render_3d"):
             self.assertIn(word, blk["reason"])
         ir2 = svc.plan([self.alpha], "generic", user_requirements={"delivery.preset": "loudness-set,alpha-master", "delivery.preset.codec": "png-sequence"})
         subjects = {x["subject"]: x for x in ir2.doc["decisions"] if x["subject"].startswith("delivery_preset.")}
-        self.assertEqual(sorted(subjects), ["delivery_preset.alpha-master", "delivery_preset.loudness-set"])
-        self.assertIn("loudness --versions", subjects["delivery_preset.loudness-set"]["reason"]); self.assertIn("sequence", subjects["delivery_preset.alpha-master"]["reason"])
+        self.assertEqual(sorted(subjects), ["delivery_preset.alpha-master"], "loudness-set is planned since ADR-176 (tests/test_nle_layers_loudness_set.py)")
+        self.assertIn("sequence", subjects["delivery_preset.alpha-master"]["reason"])
         self.assertFalse([x for x in ir2.doc["decisions"] if x["subject"] == "delivery.alpha_master"])
+        self.assertEqual(sorted(x["id"] for x in ir2.doc["delivery"]["targets"] if x.get("set") == "loudness-set"), ["loudness_broadcast_jp", "loudness_ebu_r128", "loudness_streaming"])
 
     def test_without_the_request_nothing_changes(self):
         svc = self._svc()
