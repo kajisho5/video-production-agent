@@ -253,8 +253,7 @@ ECOSYSTEM_JOB_SKILLS: Tuple[SkillSpec, ...] = (
     # ADR-080: the Skill's own skill_id and provides[].tool_id from a pinned contract (skills/handoff_contracts.py); still a handoff, CONFIRM
     _job("render_3d", "Render a 3D model with headless Blender (still, turntable or 4-view sheet; with alpha for compositing) as a B-roll asset for ffmpeg-skill/overlay",
          {"model": "glb|gltf|fbx|obj|stl|usd|usdz|ply|abc|blend"}, {"artifact": "image|video"}, "blender-skill", "render", "MEDIUM"),
-    _job("html_scene_render", "Render an HTML scene folder to verified video with HyperFrames (h264 / vp9, or ProRes 4444 with alpha), to join with "
-         "video-editing/concat or composite with ffmpeg-skill/overlay", {"scene": "dir with index.html"}, {"artifact": "video"}, "hyperframes-skill", "render", "MEDIUM"),
+    # ADR-153: `html_scene_render` (hyperframes-skill/render) left this list when its adapter ran a whole production: the implemented skill of the same name below
     # ADR-094: the disc authoring app (oncemore roadmap step 3). Handoff only: oncemore's own project (titles, menus, chapters) and its build /
     # iso / burn are the user's to run with oncemore; nothing here executes it (no adapter, no execution path)
     _job("disc_author", "Author a DVD-Video or Blu-ray disc with menus, chapters and subtitles from finished videos, as a disc folder or .iso (oncemore, Mac app over a CLI and MCP server)",
@@ -440,10 +439,16 @@ def default_registry() -> SkillRegistry:
                                                      "page / slide facts, encryption, scripts; read-only, writes nothing",
                          {"document": "file"}, {"qa": "document"}, ["artifacts-skill", "artifacts-skill:VERIFY"], "LOW", True, "AUTO", ["artifacts-skill/verify"]))
     # ADR-114 (roadmap step 29): the motion.layer clip rendered by hyperframes-skill (template + values or a scene request → scene → render, ProRes 4444
-    # with alpha, IN / LOOP / OUT on request) for motion-graphics-skill's rendered_layer to place. html_scene_render (ADR-080) stays a handoff
+    # with alpha, IN / LOOP / OUT on request) for motion-graphics-skill's rendered_layer to place
     r.register(SkillSpec("html_scene_layer", "1.0", "Render an animated overlay (a hyperframes-skill template or scene request) to ProRes 4444 with alpha, with "
                          "IN / LOOP / OUT segments on request, for motion.layer (motion-graphics-skill rendered_layer) to place",
                          {"template": "str", "values": "json", "request": "json"}, {"artifact": "INTERMEDIATE"}, ["hyperframes-skill", "hyperframes-skill:RENDER"], "MEDIUM",
+                         False, "CONFIRM", ["hyperframes-skill/render"]))
+    # a clip made from nothing (ADR-151, roadmap step 18; replacing ADR-080's handoff of the same name): hyperframes-skill's style template filled with the copy,
+    # stretched to the length, then scene and render (h264, or ProRes 4444 with alpha), for a plan with no source media. The same tool as html_scene_layer
+    r.register(SkillSpec("html_scene_render", "1.0", "Make a clip from nothing with hyperframes-skill: a style preset (neon, minimal, swiss, glitch, corporate, wafu) filled with the copy, "
+                         "locked to a tempo, at the length and shape asked for, rendered and verified (h264, or ProRes 4444 with alpha, optionally a loop); no source media",
+                         {"style": "str", "copy": "text", "duration": "seconds"}, {"artifact": "video"}, ["hyperframes-skill", "hyperframes-skill:RENDER"], "MEDIUM",
                          False, "CONFIRM", ["hyperframes-skill/render"]))
     # measured motion graphics (ADR-093, replacing ADR-057's phase-2 `measured_motion_graphics`): remotion-ffmpeg-skill's pipeline (analyze → render, verified)
     # draws one composition that keeps the source's clock over the edited picture, on the user's own Remotion project; never delivers (the agent does)

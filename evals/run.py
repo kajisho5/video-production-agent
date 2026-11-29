@@ -187,6 +187,26 @@ def _brief_case(case: dict, provider) -> dict:
     return {"case": case["name"], "ok": not failures, "failures": failures}
 
 
+def _blank_briefs_case(case: dict) -> dict:
+    """ADR-150 (roadmap step 19): briefs of a production with no source media (Japanese and English) -> the motion slots each states, and the questions that
+    come back for what it does not state or names wrongly (an unstated duration or style is asked, not invented; an unknown style is a question; a kit or a
+    font needs a file). Rule-based reading, no media."""
+    from video_agent.agent import motion_brief
+    svc = Service(workspace=tempfile.mkdtemp())
+    failures = []
+    for row in case["blank_briefs"]:
+        rec = svc.extract_brief(row["brief"], blank=True)
+        got = {a["key"]: a["value"] for a in rec["accepted"]}
+        asked = sorted({q["slot"] for q in rec["questions"]} | {q["slot"] for q in motion_brief.questions_for(got, True, True, "hyperframes")})
+        if got != row["slots"]:
+            failures.append(f"{row['brief']!r}: slots {got} != {row['slots']}")
+        if asked != row["questions"]:
+            failures.append(f"{row['brief']!r}: questions {asked} != {row['questions']}")
+        if rec["refused"] and not {r["key"] for r in rec["refused"]} <= {q["slot"] for q in rec["questions"]}:
+            failures.append(f"{row['brief']!r}: refused without a question {rec['refused']}")
+    return {"case": case["name"], "ok": not failures, "failures": failures}
+
+
 def _faces_case(case: dict) -> dict:
     """ADR-090: `edit.redact_faces` → detection-skill's face tracks (the analysis kind face_tracks, through the fake `detection` process) → a CONFIRM
     video.redact_faces whose regions are the measured rectangles over their spans, executed after approval by cut / redact / broll on the fake engine;
@@ -542,6 +562,8 @@ def run_case(case: dict) -> dict:
         return _faces_case(case)
     if case.get("speakers") is not None:   # ADR-086: speaker turns through the fake diarization-skill
         return _speakers_case(case)
+    if case.get("blank_briefs") is not None:   # ADR-150: motion slots of a production with no source media
+        return _blank_briefs_case(case)
     if case.get("brief") is not None:
         return _brief_case(case, provider)
     pipe = case.get("pipeline")

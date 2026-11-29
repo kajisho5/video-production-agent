@@ -41,8 +41,11 @@ class PinnedSkillSpecTests(unittest.TestCase):
         for skill, p in PINS.items():
             spec = reg.get(skill)
             self.assertEqual(spec.tools, [p.tool], skill)
-            self.assertEqual(spec.required_capabilities, [p.package], skill)
-            self.assertEqual((spec.phase, spec.approval), (2, "CONFIRM"), f"{skill}: still a handoff, and asked for with confirmation")
+            if skill == "html_scene_render":   # ADR-153: no longer a handoff: the skill that makes a clip with no source media (hyperframes-skill/render, the same pinned tool)
+                self.assertEqual((spec.phase, spec.approval, spec.required_capabilities), (1, "CONFIRM", [p.package, f"{p.package}:RENDER"]))
+            else:
+                self.assertEqual(spec.required_capabilities, [p.package], skill)
+                self.assertEqual((spec.phase, spec.approval), (2, "CONFIRM"), f"{skill}: still a handoff, and asked for with confirmation")
             c = load_pin(p.pin_file)
             self.assertEqual(c["skill_id"], p.package)
             self.assertEqual(c["version"], p.version)
@@ -160,36 +163,25 @@ class Render3dHandoffTests(unittest.TestCase):
 
 
 class HtmlSceneHandoffTests(unittest.TestCase):
-    def _scene(self, tmp):
+    """ADR-153: `html_scene_render` moved from a handoff (ADR-080) to the adapter that makes a clip with no source media (tests/test_blank.py). What stays
+    here is what is read from the same pin: the old switch is refused with the way in, and the handoff of a plan whose renderer is missing names the pinned tool."""
+
+    def test_the_job_switch_and_its_parameters_are_refused_with_the_new_way_in(self):
+        tmp, svc = _svc()
         scene = Path(tmp) / "title-card"
         scene.mkdir()
         (scene / "index.html").write_text("<div data-width='1920' data-height='1080' data-duration='3'></div>", encoding="utf-8")
-        return scene
+        for reqs in ({"job.html_scene_render": True}, {"job.html_scene_render": True, "job.html_scene_render.scene": str(scene), "job.html_scene_render.codec": "prores"}):
+            with self.assertRaisesRegex(Exception, "plan with no input file"):
+                svc.plan([fake_media(tmp)], "youtube", user_requirements=reqs)
 
-    def test_prores_goes_to_overlay_h264_to_concat(self):
-        tmp, svc = _svc()
-        scene = self._scene(tmp)
-        ir = svc.plan([fake_media(tmp)], "youtube", user_requirements={"job.html_scene_render": True, "job.html_scene_render.scene": str(scene),
-                                                                        "job.html_scene_render.codec": "prores"})
-        k = _handoff(svc, ir, "html_scene_render")["contract"]
+    def test_the_handoff_of_a_clip_with_no_media_names_the_pinned_tool(self):
+        from video_agent.skills.handoff_contracts import handoff_request
+        k = handoff_request("html_scene_render", {"template": "style-neon", "codec": "h264", "duration": 15.0, "width": 1080, "height": 1920})
         self.assertEqual((k["package"], k["version"], k["tool"]), ("hyperframes-skill", pinned_version("hyperframes"), "hyperframes-skill/render"))
-        self.assertEqual(k["args"], {"scene_dir": str(scene.resolve()), "codec": "prores"})
+        self.assertEqual(k["args"], {"template": "style-neon", "codec": "h264", "duration": 15.0, "width": 1080, "height": 1920})
         self.assertEqual(k["missing"], [])
-        self.assertIn("ffmpeg-skill/overlay", k["next"])
-        self.assertIn("argv", k["note"])
-        ir2 = svc.plan([fake_media(tmp)], "youtube", user_requirements={"job.html_scene_render": True, "job.html_scene_render.scene": str(scene)})
-        k2 = _handoff(svc, ir2, "html_scene_render")["contract"]
-        self.assertIn("video-editing/concat", k2["next"])
-        self.assertEqual(next(s for s in ir2.doc["plan"]["steps"] if s["skill"] == "html_scene_render")["params"], {"scene": str(scene.resolve())})
-
-    def test_scene_without_index_html_or_unknown_codec_is_refused(self):
-        tmp, svc = _svc()
-        empty = Path(tmp) / "empty"
-        empty.mkdir()
-        with self.assertRaisesRegex(Exception, "has no index.html"):
-            svc.plan([fake_media(tmp)], "youtube", user_requirements={"job.html_scene_render": True, "job.html_scene_render.scene": str(empty)})
-        with self.assertRaisesRegex(Exception, "must be one of h264, vp9, prores"):
-            svc.plan([fake_media(tmp)], "youtube", user_requirements={"job.html_scene_render": True, "job.html_scene_render.codec": "av1"})
+        self.assertEqual([x.split()[0] for x in k["steps"]], ["hyperframes-skill/template", "hyperframes-skill/scene", "hyperframes-skill/render"])
 
 
 def _live_contract(skill: str):

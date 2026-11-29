@@ -51,7 +51,8 @@
      "enum": [
       "single",
       "production",
-      "offload"
+      "offload",
+      "blank"
      ]
     },
     "name": {

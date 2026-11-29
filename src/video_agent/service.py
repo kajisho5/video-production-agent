@@ -15,6 +15,9 @@ from .agent import build_plan, decide, extract_requirements, infer, resolve_inte
 from .agent.ai_reasoning import AIReasoner, build_request, to_inferences
 from .agent import brief as brief_task
 from .agent import templates as templates_task
+from .agent import motion_brief as motion_brief_task
+from .agent import blank as blank_task
+from .agent.editing import EditRequirementError
 from .agent.decision_engine import basis_rows
 from .agent.production_plan import plan_status
 from .agent.editing import PROGRAMME, delivery_subjects, parse_edit_requirements
@@ -1125,6 +1128,201 @@ class Service:
         ir.finalize_hash()
         return ir
 
+    def plan_blank(self, request_text: str = "", user_requirements: Optional[Dict[str, Any]] = None, copy: Optional[str] = None, music: Optional[str] = None,
+                   brief: str = "", brief_answer: Any = None, ai_model: str = "host-chat", project_name: Optional[str] = None) -> ProjectIR:
+        """ADR-151 / ADR-152 (roadmap step 18): the plan of a production with no source media -- a text-only PV, an opening, a loop. The brief (`brief`, else
+        the request text) is read into the motion slots (ADR-150: duration, style, bpm, aspect, loop, alpha), `copy` is the text on screen and `music` an
+        optional bed; every slot is checked against the contract of the renderer that will make the clip (hyperframes-skill, or remotion-ffmpeg-skill when
+        `remotion.comp` / `remotion.project` are given). What the brief leaves open (no duration, no style, no copy, an unknown style, a kit or font named
+        without its file) raises `NeedsAnswers` with the questions: nothing is guessed and nothing is written. The plan is one TRANSFORM `video.blank_scene`
+        (always CONFIRM: a render of new graphics) and one step; without a runnable renderer a BLOCK decision names what is missing."""
+        from .agent.decision_engine import DecisionEngine
+        from .models import Asset, Intent, Observation, Requirement
+        explicit = dict(user_requirements or {})
+        _check_requirement_keys(explicit, blank=True)
+        self._ai_calls = []
+        text = (brief or "").strip() or (request_text or "").strip()
+        rec = self.extract_brief(text, explicit, "generic", answer=brief_answer, ai_model=ai_model, blank=True) if text else None
+        values = {**brief_task.values_of(rec), **explicit}
+        open_q = [q for q in ((rec or {}).get("questions") or []) if q["slot"] not in values]
+        try:
+            spec = blank_task.parse_blank(values, copy, music)
+        except blank_task.NeedsAnswers as e:
+            seen = {q["slot"] for q in e.questions}
+            raise blank_task.NeedsAnswers(e.questions + [q for q in open_q if q["slot"] not in seen])
+        if open_q:
+            raise blank_task.NeedsAnswers(open_q)
+        engine = spec["engine"]
+        skill_name = blank_task.HYPERFRAMES_SKILL if engine == "hyperframes" else blank_task.REMOTION_SKILL
+        package = "hyperframes-skill" if engine == "hyperframes" else "remotion-ffmpeg-skill"
+        roots = sorted({str(Path(x).resolve().parent) for x in (copy, spec.get("music"), spec.get("kit"), spec.get("font"), spec.get("font_file")) if x}
+                       | ({spec["project"]} if spec.get("project") else set()))
+        router = self.adapter(roots)
+        tools = self.tools_for(router, values)
+        tool = tools.get(skill_name)
+        blocked_why = ""
+        if tool:
+            a = router.adapter_for(tool)
+            if engine == "hyperframes" and hasattr(a, "blank_problems") and a.blank_problems():
+                tool, blocked_why = None, "; ".join(a.blank_problems())
+        else:
+            blocked_why = self.registry.select_tool(skill_name, self.caps.resolve(), router.supports)[1]
+        observations: List[Observation] = []
+        assets: Dict[str, Any] = {}
+        if spec.get("music"):
+            m = Asset(path=spec["music"], type="MUSIC", provenance="USER", status="source_music")
+            assets[m.id] = m
+            mp = tools.get("media_probe")
+            if mp:
+                pr = router.measure(mp, {"inputs": [spec["music"]]})
+                facts = (pr.data.get("observation", {}).get("data", pr.data) if pr.ok and isinstance(pr.data, dict) else {}) or {}
+                dur = facts.get("duration")
+                if isinstance(dur, (int, float)):
+                    observations.append(Observation(kind="media_probe", asset_id=m.id, source=f"{mp}@{router.version_of(mp)}", data={k: facts.get(k) for k in ("duration", "audio", "format") if k in facts},
+                                                    skill="media_probe", skill_version=str(router.version_of(mp)), tool=mp, parameters={"inputs": [spec["music"]]}))
+                    if float(dur) + 0.05 < spec["duration"]:
+                        raise EditRequirementError(f"the music is {float(dur):.2f} s, the clip {spec['duration']:g} s: the music must be at least as long as the clip (trim or extend it first)")
+                    spec["music_seconds"] = round(float(dur), 3)
+            else:
+                spec["warnings"].append("the music's length was not measured (no probe tool here): the render checks that its audio is as long as the clip")
+        requirements: List[Requirement] = (brief_task.requirements_of(rec, explicit.keys()) if rec else []) + [Requirement(key=k, value=explicit[k], provenance="USER", source="cli") for k in sorted(explicit)]
+        for k, v in ((blank_task.COPY_KEY, copy), (blank_task.MUSIC_KEY, music)):
+            if v:
+                requirements.append(Requirement(key=k, value=os.path.basename(v), provenance="USER", source=f"cli:--{k}"))
+        intent = Intent(primary="blank_production", provenance="USER", reason="no input media: a clip made from the copy and the brief's motion slots")
+        eng = DecisionEngine(resolve_rules([]), intent, DecisionEngine.evidence_index(observations=observations, requirements=requirements), requirements)
+        params = blank_task.step_params(spec)
+        dec = eng.decide(subject=blank_task.SUBJECT, type="TRANSFORM", decision=f"make {blank_task.describe(spec)}",
+                         reason=f"the user asked for a production with no source media; every number is the user's or {package}'s contract: the file is rendered and verified by the Skill, then probed by the "
+                                f"agent against {spec['width']}x{spec['height']}, {spec['duration']:g} s, {spec['codec']}" + (", alpha" if spec["alpha"] else "") + (", audio" if spec.get("music") else "")
+                                + ("; defaults used: " + "; ".join(spec["defaults"]) if spec["defaults"] else ""),
+                         evidence=[r.id for r in requirements] + [o.id for o in observations], risk="MEDIUM",
+                         approval={"approval": "CONFIRM", "setting": None, "notes": ["fixed CONFIRM: a browser or Remotion render of new graphics, not a cut of the user's footage (ADR-151); no policy key lowers it"]},
+                         confidence=1.0, provenance="USER", params=params, requirements=requirements, serves_intent="blank_production")
+        if tool is None:
+            eng.decide(subject=blank_task.SUBJECT, type="BLOCK", decision="BLOCK: the clip cannot be made here",
+                       reason=f"{skill_name}: {blocked_why or 'not available'} (never made another way, never replaced by a file the agent picks)", confidence=1.0,
+                       evidence=[r.id for r in requirements[:1]], risk="HIGH", approval="BLOCK", provenance="SYSTEM", params={"skill": skill_name, "missing": [package]}, requirements=requirements)
+        ir = ProjectIR.new(project_name or ("blank-" + str(spec.get("style") or spec.get("comp") or "scene")), {"name": "blank", "version": "1", "chain": []}, self.workspace)
+        d = ir.doc
+        d["project"]["kind"] = blank_task.PROJECT_KIND
+        d["request"] = Request(raw=request_text or "", args={"inputs": [], "profile": "blank", "requirements": explicit, "copy": copy, "music": music,
+                                                              **({"brief": rec} if rec else {})}).to_dict()
+        d["requirements"] = [r.to_dict() for r in requirements]
+        d["source"] = {"agent_version": __version__, "tool_versions": self.tool_versions(), "generator": "video-agent plan (blank)"}
+        d["assets"] = {k: v.to_dict() for k, v in assets.items()}
+        d["analysis"]["observations"] = [o.to_dict() for o in observations]
+        d["analysis"]["warnings"] = list(spec["warnings"])
+        d["intent"] = intent.to_dict()
+        d["decisions"] = [x.to_dict() for x in eng.decisions]
+        d["plan"] = {"id": new_id("plan"), "project_id": d["project"]["id"], "version": 1, "objective": "a clip made from the copy and the brief's motion slots, with no source media",
+                     "steps": [{"id": blank_task.STEP_ID, "order": 1, "skill": skill_name, "tool": tool, "inputs": list(assets), "params": params, "outputs": [blank_task.OUT_ID],
+                                "depends_on": [], "evidence": [o.id for o in observations], "decision_ids": [dec.id], "decision_id": dec.id, "temporal_scope": None}],
+                     "summary": [f"no source media: {blank_task.describe(spec)}"] + list(spec["defaults"]) + list(spec["warnings"])}
+        d["qa"]["required"] = []
+        d["execution"]["allowed_inputs"] = roots
+        d["execution"]["recovery_policy"]["max_attempts"] = 1   # a render of new graphics is not re-run on a guess: the Skill's own failure is reported
+        d["execution"]["blank"] = spec
+        d["provenance"].update({"source_hashes": {}, "profile_version": "1", "skill_versions": {skill_name: self.registry.get(skill_name).version}, "tool_versions": d["source"]["tool_versions"]})
+        ir.refresh_plan_status()
+        ir.finalize_hash()
+        return ir
+
+    def _blank_probe(self, router: ToolRouter, path: str) -> Dict[str, Any]:
+        """The file the step made, read back by the agent's own media engine (ffmpeg-skill probe): the facts the plan is compared with."""
+        tools = self.tools_for(router)
+        if "media_probe" not in tools:
+            raise ValueError("no probe tool here (ffmpeg-skill): the clip cannot be verified")
+        pr = router.measure(tools["media_probe"], {"inputs": [path]})
+        if not pr.ok or not isinstance(pr.data, dict):
+            raise ValueError(f"the probe of the clip failed: {pr.stderr_tail}")
+        return (pr.data.get("observation", {}).get("data", pr.data) if isinstance(pr.data.get("observation"), dict) else pr.data) or {}
+
+    def _execute_blank(self, ir: ProjectIR, ir_path: str, job: Job, store: JobStore, approved: List[str], who: str, timeout: Optional[float]) -> Dict[str, Any]:
+        """The approved clip with no source media: the step's Skill makes it (verified by the Skill itself), then the agent probes the file against the plan
+        (size, length, codec, alpha, audio) and registers it as an artifact (stage `candidate` when the probe agrees, `working` when it does not)."""
+        from .models import Operation
+        from .tools.skill_process import sha256_file
+        step = next(st for st in ir.doc["plan"]["steps"] if st["id"] == blank_task.STEP_ID)
+        spec = ir.doc["execution"]["blank"]
+        job.transition("EXECUTING")
+        store.save(job)
+        router = self.adapter(ir.doc["execution"].get("allowed_inputs") or [])
+        ext = {"h264": ".mp4", "vp9": ".webm", "prores": ".mov"}[spec["codec"]]
+        out_path = str(job.dir / "ops" / "blank" / (f"blank_scene{ext}" if spec["engine"] == "hyperframes" else "blank_scene.mp4"))
+        op = Operation(tool=step["tool"], args=blank_task.op_args(spec), inputs=list(step.get("inputs") or []), outputs=[blank_task.OUT_ID], decision_ids=list(step["decision_ids"]),
+                       kind="transform", id=blank_task.OP_ID, skill=step["skill"])
+        ex = Executor(router, max_attempts=1, timeout=timeout)
+        result = ex.run([op], {blank_task.OUT_ID: out_path})
+        r = result.results[-1] if result.results else None
+        data = (r.data if r is not None else {}) or {}
+        rec: Dict[str, Any] = {"job_id": job.id, "at": now_iso(), "tool": op.tool, "version": str(router.version_of(op.tool)), "engine": spec["engine"]}
+        out: Dict[str, Any] = {"job": None, "status": result.status, "execution": result.to_dict(), "approved": approved, "blank": rec}
+        artifacts: List[Any] = []
+        if result.status == "COMPLETED":
+            made = str(data.get("output") or (r.output if r is not None else "") or out_path)
+            job.transition("QA", "probing the clip against the plan")
+            try:
+                facts = self._blank_probe(router, made)
+                why = blank_task.verify_probe(spec, facts)
+            except (ValueError, ToolError) as e:
+                facts, why = {}, [str(e)]
+            v = facts.get("video") or {}
+            items = [{"layer": "video", "name": "probe_matches_plan", "kind": "measurement", "status": "PASS" if not why else "FAIL",
+                      "observed": {"width": v.get("width"), "height": v.get("height"), "duration": facts.get("duration"), "codec": v.get("codec"), "pix_fmt": v.get("pix_fmt"),
+                                   "audio": bool(facts.get("audio"))},
+                      "expected": spec["expected"], "detail": "; ".join(why)}]
+            rec.update(status="COMPLETED" if not why else "REVIEW", output=made, sha256=sha256_file(made),
+                       probe={"matches_plan": not why, "problems": why, "facts": {k: facts.get(k) for k in ("duration", "format", "size_bytes")},
+                              "video": {k: v.get(k) for k in ("codec", "width", "height", "fps", "pix_fmt", "nb_frames")}},
+                       skill_result={k: data.get(k) for k in ("codec", "expected", "alpha", "hyperframes", "ffmpeg_skill", "segments", "loop_seam", "beat_lock", "beat_moves", "cards", "lint",
+                                                              "comp", "look", "warnings", "steps")})
+            try:
+                st = self.artifact_store()
+                chk = st.integrity(made)
+                if not chk["ok"]:
+                    raise ArtifactError(chk["error"].split(":")[0], f"{made}: {chk['error']}")
+                art_qa = "PASS" if not why else "FAIL"
+                a = Artifact(path=made, type="MASTER", hash=chk["sha256"], source=list(step.get("inputs") or []), generation=1, tool=op.tool, tool_version=rec["version"],
+                             capability_id=step["skill"], provider_id=op.tool.split("/", 1)[0], qa_status=art_qa, stage="candidate" if not why else "working",
+                             id=artifact_id(ir.doc["project"]["id"], ir.doc["plan"].get("id", ""), blank_task.OUT_ID, chk["sha256"]), logical_name=blank_task.OUT_ID,
+                             project_id=ir.doc["project"]["id"], plan_id=ir.doc["plan"].get("id", ""), plan_version=ir.version, job_id=job.id, jobs=[job.id], format=spec["codec"],
+                             size=chk["size"], media={"measured_by": "media_probe", "width": v.get("width"), "height": v.get("height"), "duration": facts.get("duration"), "codec": v.get("codec")},
+                             operations=[op.id], step_id=step["id"], decision_ids=list(step["decision_ids"]),
+                             qa={"status": art_qa, "pass": 0 if why else 1, "warn": 0, "fail": 1 if why else 0, "items": items},
+                             provenance={"ir_path": ir_path, "plan_hash": ir.plan_hash(), "ir_hash": ir.doc["provenance"].get("ir_hash"), "provenance_path": str(job.dir / "provenance.json")})
+                artifacts = [st.register(a)]
+            except ArtifactError as e:
+                rec.update(status="FAILED", error={"kind": e.kind, "message": str(e)})
+                job.transition("FAILED", f"artifact registration failed: {e}")
+                out["status"] = "FAILED"
+            else:
+                out["qa"] = {"status": "PASS" if not why else "FAIL", "items": items}
+                job.artifacts = [x.to_dict() for x in artifacts]
+                out["artifacts"] = job.artifacts
+                job.transition("COMPLETED" if not why else "REVIEW", "clip probed: " + ("matches the plan" if not why else "; ".join(why)[:300]))
+                if why:
+                    out["status"] = "REVIEW"
+        else:
+            err = data.get("error") or {}
+            rec.update(status=result.status, error={k: err.get(k) for k in ("code", "message", "retryable", "recovery_class", "exit_code")})
+            if result.recovery:
+                last = result.recovery[-1]
+                out["error"] = {k: last.get(k) for k in ("error_class", "code", "recovery_class", "retry_helps", "fix", "tool", "op", "reason")}
+            job.transition(result.status if result.status in ("FAILED", "BLOCKED", "CANCELLED") else "FAILED", f"{err.get('code')}: {str(err.get('message') or '')[:300]}")
+        ir.doc["execution"]["blank_result"] = rec
+        ir.doc["provenance"]["runs"].append({"job_id": job.id, "at": now_iso(), "status": out["status"], "who": who, "plan_hash": job.plan_hash, "plan_version": ir.version,
+                                             "resumed_from": None, "skipped": [], "preflight": dict(ir.doc["execution"].get("preflight") or {})})
+        save_ir(ir, ir_path)
+        save_ir(ir, str(job.dir / "ir.json"))
+        write_audit(str(job.dir / "provenance.json"), {"kind": "blank", "who": who, "at": now_iso(), "plan_hash": job.plan_hash, "plan_version": ir.version, "decisions": step["decision_ids"],
+                                                       "reviews": ir.doc["execution"].get("reviews", {}), "blank": rec, "results": [x.to_dict() for x in result.results]})
+        (job.dir / "report.json").write_text(json.dumps({k: v for k, v in out.items() if k != "job"}, indent=2, default=str, ensure_ascii=False) + "\n", encoding="utf-8")
+        store.save(job)
+        out["job"] = job.to_dict()
+        out["report"] = str(job.dir / "report.json")
+        return out
+
     def _execute_offload(self, ir: ProjectIR, ir_path: str, job: Job, store: JobStore, approved: List[str], who: str, timeout: Optional[float]) -> Dict[str, Any]:
         """The approved copy (ingest offload), then the admission of the copies and their inventory as new assets (ADR-066). Never re-run
         automatically; a completed offload is not copied again by a second render (BLOCKED with the earlier job; re-plan the card for that)."""
@@ -1270,12 +1468,15 @@ class Service:
                 "next": "video-agent plan " + " ".join(paths[:3]) + (" ..." if len(paths) > 3 else "")}
 
     def extract_brief(self, text: str, explicit: Optional[Dict[str, Any]] = None, profile_name: str = "generic",
-                      answer: Any = None, ai_model: str = "host-chat") -> Dict[str, Any]:
+                      answer: Any = None, ai_model: str = "host-chat", blank: bool = False) -> Dict[str, Any]:
         """ADR-061 `requirements_extraction`: brief → validated `--set` keys. Who reads it: the chat model's `answer` (host
         provider) if given, else the configured AI provider if available, else the rule-based reader (agent/brief.parse_brief);
         an AI failure or a host that has not answered yet falls back to the rules with the reason recorded. Whoever read it,
         every key is validated like `--set` (unknown keys / invalid values refused with the reason) and explicit keys win.
-        Returns the record stored in the request (`request.args.brief`) and printed by `plan --brief` / `brief`."""
+        Returns the record stored in the request (`request.args.brief`) and printed by `plan --brief` / `brief`.
+        blank (ADR-150): the brief of a production with no source media -- the allowed keys are the motion slots (motion.style / .duration / .bpm,
+        aspect, loop, alpha), checked against the renderers' contracts; what the brief leaves open or names wrongly (an unknown style, several lengths,
+        a kit or a font that needs a file) comes back in `questions`, never as a guess."""
         from .providers.host import HOST_BRIEF_RULES, HostProvider, load_brief_answer
         explicit = dict(explicit or {})
         text = (text or "").strip()[:brief_task.MAX_BRIEF_CHARS]
@@ -1284,7 +1485,9 @@ class Service:
             provider: AIProvider = HostProvider(requirements=answered, unmapped=answered_unmapped, model=ai_model)
         else:
             provider = self.provider
-        request = brief_task.build_request(text, BRIEF_REQUIREMENT_KEYS, explicit)
+        allowed = motion_brief_task.BRIEF_SLOT_KEYS if blank else BRIEF_REQUIREMENT_KEYS
+        check = (lambda reqs: _check_requirement_keys(reqs, blank=True)) if blank else _check_requirement_keys
+        request = brief_task.build_request(text, allowed, explicit)
         record: Dict[str, Any] = {"text": text, "method": "rules", "provider": None, "model": None, "fallback": None, "warnings": []}
         candidates: Optional[List[Dict[str, Any]]] = None
         unmapped: List[Dict[str, Any]] = []
@@ -1304,12 +1507,19 @@ class Service:
                 record["fallback"] = f"AI provider {provider.name} failed ({e.kind}): rule-based reading"
         else:
             record["fallback"] = "no AI provider configured: rule-based reading"
+        questions: List[Dict[str, Any]] = []
         if candidates is None:
-            candidates, unmapped = brief_task.parse_brief(text)
+            if blank:
+                candidates, unmapped, questions = brief_task.parse_brief_blank(text)
+            else:
+                candidates, unmapped = brief_task.parse_brief(text)
         source = f"{brief_task.SOURCE_AI}:{record['provider']}/{record['model']}" if record["method"] == "ai" else brief_task.SOURCE_RULES
         provenance = "AI_GENERATED" if record["method"] == "ai" else "USER"
-        accepted, refused, overridden = brief_task.validate_candidates(candidates, BRIEF_REQUIREMENT_KEYS, explicit, _check_requirement_keys)
+        accepted, refused, overridden = brief_task.validate_candidates(candidates, allowed, explicit, check)
         record.update(accepted=[{**c, "provenance": provenance, "source": source} for c in accepted.values()], refused=refused, overridden=overridden, unmapped=unmapped)
+        if blank:
+            record["blank"] = True
+            record["questions"] = questions + motion_brief_task.questions_of_refused(refused)
         return record
 
     def _reason(self, request: Request, profile, rules, analysis: AnalysisResult, suppressed: Optional[List[Dict[str, Any]]] = None, prior_ai=None,
@@ -1596,6 +1806,8 @@ class Service:
         plan, the reading is recorded as an `nle.diff` observation, and the changed cuts become CONFIRM `timeline.editor_cut` decisions."""
         if ir.doc["project"].get("kind") == offload_task.PROJECT_KIND:
             raise ValueError("an offload plan is not revised: reject it, then plan the card again with the destinations you want (ADR-066)")
+        if ir.doc["project"].get("kind") == blank_task.PROJECT_KIND:
+            raise ValueError("a plan with no source media is not revised: reject it, then plan again with the brief, copy and slots you want (ADR-151)")
         who = who or _default_who()
         editor_obs = self._read_editor_timeline(ir, ir_path, editor_timeline, editor_subject) if editor_timeline else None
         if editor_obs is not None and not (feedback or user_requirements or ai_recommendations is not None):
@@ -1794,6 +2006,8 @@ class Service:
     def dry_run(self, ir: ProjectIR) -> Dict[str, Any]:
         if ir.doc["project"].get("kind") == offload_task.PROJECT_KIND:   # ADR-066: what the approved offload would run (nothing is copied)
             return self._offload_dry_run(ir)
+        if ir.doc["project"].get("kind") == blank_task.PROJECT_KIND:   # ADR-151: what the approved clip would run (nothing is rendered)
+            return self._blank_dry_run(ir)
         job_dir = str(Path(self.workspace) / "jobs" / "<job_id>")
         ops, paths = compile_ir(ir, job_dir)
         adapter = self.adapter(ir.doc["execution"].get("allowed_inputs") or None)
@@ -1812,6 +2026,26 @@ class Service:
                 "expected_outputs": [paths[o] for op in ops for o in op.outputs], "risks": [d["subject"] + ": " + d["risk"] for d in ir.doc["decisions"] if d["risk"] != "LOW"],
                 "warnings": self.validate(ir).warnings + ir.doc["analysis"].get("warnings", []), "pending_confirmations": [d["id"] for d in ir.pending_confirmations()], "blocked": [d["id"] for d in ir.blocked()],
                 "estimate": {"source_seconds": round(total, 1), "full_reencodes": reencodes, "note": "processing time ≈ source duration × re-encodes on a laptop CPU (see ffmpeg-skill devices.md)"}}
+
+    def _blank_dry_run(self, ir: ProjectIR) -> Dict[str, Any]:
+        from .models import Operation
+        step = ir.doc["plan"]["steps"][0]
+        spec = ir.doc["execution"]["blank"]
+        router = self.adapter(ir.doc["execution"].get("allowed_inputs") or [])
+        ext = {"h264": ".mp4", "vp9": ".webm", "prores": ".mov"}[spec["codec"]]
+        out_path = str(Path(self.workspace) / "jobs" / "<job_id>" / "ops" / "blank" / (f"blank_scene{ext}" if spec["engine"] == "hyperframes" else "blank_scene.mp4"))
+        op = Operation(tool=step.get("tool") or "", args=blank_task.op_args(spec), inputs=list(step.get("inputs") or []), outputs=[blank_task.OUT_ID], kind="transform", id=blank_task.OP_ID, skill=step["skill"])
+        try:
+            cmd = router.preview(op, {blank_task.OUT_ID: out_path}) if step.get("tool") and router.supports(step["tool"]) else ["<no tool: the renderer is not available here>"]
+        except Exception as exc:  # noqa: BLE001
+            cmd = [f"<cannot build command: {exc}>"]
+        caps = self.caps.resolve()
+        return {"operations": [{"op": blank_task.OP_ID, "tool": step.get("tool"), "kind": "transform", "args": op.args, "inputs": [], "outputs": [out_path], "command": cmd, "decisions": step["decision_ids"]}],
+                "required_capabilities": {c: caps[c].status if c in caps else "UNKNOWN" for c in self.registry.get(step["skill"]).required_capabilities},
+                "expected_outputs": [out_path], "risks": [d_["subject"] + ": " + d_["risk"] for d_ in ir.doc["decisions"] if d_["risk"] != "LOW"],
+                "warnings": self.validate(ir).warnings + ir.doc["analysis"].get("warnings", []), "pending_confirmations": [d_["id"] for d_ in ir.pending_confirmations()],
+                "blocked": [d_["id"] for d_ in ir.blocked()],
+                "estimate": {"frames": int(round(spec["duration"] * 30)), "note": "the renderer captures every frame in a headless browser: about the clip's length in minutes on a laptop"}}
 
     def _offload_dry_run(self, ir: ProjectIR) -> Dict[str, Any]:
         from .models import Operation
@@ -1994,6 +2228,8 @@ class Service:
         free_fn = free_fn or pf.disk_free
         router = self.adapter(ir.doc["execution"].get("allowed_inputs") or [])
         tooling = self._preflight_tooling(ir, router)
+        if ir.doc["project"].get("kind") == blank_task.PROJECT_KIND:   # ADR-151: the files the clip names, the workspace's room
+            return pf.run_blank(ir.doc, ir.doc["execution"]["blank"], tooling, free_fn=free_fn)
         if ir.doc["project"].get("kind") == offload_task.PROJECT_KIND:
             step = next((st for st in ir.doc["plan"]["steps"] if st["skill"] == offload_task.SKILL), {})
             plan_obs = next((o["data"] for o in ir.doc["analysis"]["observations"] if o["kind"] == offload_task.PLAN_OBS_KIND), {})
@@ -2171,6 +2407,8 @@ class Service:
                     "hint": "fix the preflight errors (video-agent preflight <project>), or render with --skip-preflight to run anyway (recorded in the run)"}
         if ir.doc["project"].get("kind") == offload_task.PROJECT_KIND:   # ADR-066: the approved card offload, not a compiled media pipeline
             return self._execute_offload(ir, ir_path, job, store, approved, who, timeout)
+        if ir.doc["project"].get("kind") == blank_task.PROJECT_KIND:   # ADR-151: the approved clip with no source media, not a compiled media pipeline
+            return self._execute_blank(ir, ir_path, job, store, approved, who, timeout)
         job.transition("EXECUTING")
         store.save(job)
         if (ir.doc.get("delivery") or {}).get("nle"):   # ADR-089: nle-bridge reads the project IR this job executes, as a file of the job
@@ -2947,7 +3185,7 @@ class Service:
 SAFE_REATTEMPT = ("INVALID_ARGUMENT", "INPUT_NOT_FOUND", "UNKNOWN_PLATFORM", "CONFIRM_MISMATCH", "METADATA_INVALID", "CREDENTIALS_MISSING", "KEYCHAIN_UNAVAILABLE",
                   "KEYCHAIN_ERROR", "AUTH_FAILED", "QUOTA_EXCEEDED", "UPLOAD_LIMIT_EXCEEDED", "NOT_IMPLEMENTED")
 DEFAULT_MAX_AI_CALLS = 4   # per project; policy key analysis.budget.max_ai_calls
-REQUIREMENT_PREFIXES = ("edit.", "audio.", "silence.", "delivery.", "analysis.", "subtitle", "thumbnail", "color.", "motion.", "qc", "provider.", "sync.", "job.", "voice.", "dub.", "speakers.", *measurements_task.PREFIXES, "publish.", "shorts.", "slides.", "bgm.", "remotion.", HTML_LAYER_PREFIX, "document.", verify_task.PREFIX, transcribe_task.PREFIX, edit_view_task.KEY)
+REQUIREMENT_PREFIXES = ("edit.", "audio.", "silence.", "delivery.", "analysis.", "subtitle", "thumbnail", "color.", "motion.", "qc", "provider.", "sync.", "job.", "voice.", "dub.", "speakers.", *measurements_task.PREFIXES, "publish.", "shorts.", "slides.", "bgm.", "remotion.", HTML_LAYER_PREFIX, "document.", verify_task.PREFIX, transcribe_task.PREFIX, edit_view_task.KEY, *motion_brief_task.PREFIXES)
 # keys that match a REQUIREMENT_PREFIXES prefix but are never a real per-request lever: never-write-the-source is
 # policy/rules.py's hardcoded, non-overridable sys.preserve_source CONSTRAINT (ADR-022's workspace boundary,
 # structurally enforced by ArtifactStore.check_path() regardless of any requirement), not something a request can
@@ -3023,15 +3261,21 @@ def _plan_error(cls: str, code: str, reason: str) -> Dict[str, Any]:
     return {"error_class": cls, "code": code, "recovery_class": None, "retry_helps": False, "fix": ERROR_CLASS_FIX[cls], "tool": None, "op": None, "reason": reason}
 
 
-def _check_requirement_keys(user_requirements: Dict[str, Any], base: Optional[Dict[str, Any]] = None) -> None:
-    """The --set gate shared by plan / revise / a brief's keys: a known prefix, not a dead key, then the per-key checks. `base` (revise): the
-    requirement values the plan already has, under which the shorts.* and delivery.chapters.* keys are checked together."""
+def _check_requirement_keys(user_requirements: Dict[str, Any], base: Optional[Dict[str, Any]] = None, blank: bool = False) -> None:
+    """The --set gate shared by plan / revise / a brief's keys: a known prefix, not a dead key, then the per-key checks. `blank` (ADR-150): the keys of a
+    production with no source media -- the motion slots (motion.duration / .bpm, aspect, loop, alpha, brand.kit, font) and `motion.style` as the
+    renderers' contracts list it; with footage the slots are refused and `motion.style` is motion-graphics-skill's preset (ADR-102)."""
     if offload_task.has_offload_keys(user_requirements or {}):   # ADR-066: the offload of a card folder is its own plan
         raise ValueError(f"{', '.join(sorted(k for k in user_requirements if k.startswith(offload_task.PREFIX)))}: ingest.* keys plan the offload of a card folder; "
                          "give the card folder as the only input (plan the edit on the verified copies afterwards)")
     bad = [k for k in (user_requirements or {}) if not k.startswith(REQUIREMENT_PREFIXES) or k in DEAD_REQUIREMENT_KEYS]
     if bad:
         raise ValueError(f"unknown requirement key(s): {', '.join(bad)}; allowed prefixes: {', '.join(REQUIREMENT_PREFIXES)}")
+    if blank:
+        motion_brief_task.check_blank(user_requirements or {})
+        _check_edit_requirements({k: v for k, v in (user_requirements or {}).items() if k not in motion_brief_task.SLOT_KEYS and k != motion_brief_task.STYLE_KEY}, base)
+        return
+    motion_brief_task.refuse_with_footage(user_requirements or {})
     _check_edit_requirements(user_requirements or {}, base)
 
 

@@ -8,6 +8,12 @@ Velisa DECISION_LOG D12 / O1: hyperframes-skill makes the material, motion-graph
           → a ProRes 4444 .mov with straight alpha (motion-graphics-skill's rendered_layer refuses a VP9 alpha WebM), and with --segments the
             IN / LOOP / OUT pieces, their frame counts and the loop seam measured
 
+A second mode (ADR-151, `blank` argument): a production with no source media. `template style-<name> --values <job>/<stem>.values.json [--kit K] [--font F]`
+writes the style's request, the adapter stretches it to the length and the copy (retime.py: the layers that ran to the template's end now run to the new
+one, one title / subtitle pair per card, the cards on the beat grid, music as an `audio` layer, IN / LOOP / OUT for a loop), then `scene` and
+`render --codec h264|prores [--segments]`. The result is admitted only when it is the planned file, codec, size and length, with alpha / audio exactly when
+asked, and (with a loop) a clean seam; the agent's own probe (service._execute_blank) is the second check.
+
 Protocol (hyperframes-skill's own contract, `node bin/hyperframes-skill.mjs contract --json`, pinned in skills/pins/hyperframes-skill_<version>.json,
 the same pin ADR-080's handoff reads): every tool prints one JSON document (`status` completed | failed, `verified`, `verification[]`, `commands[]`;
 failed: `error {kind, code, message, hint}` with exit 1 / 124 / 127). doctor (`doctor --json`) → `capabilities{}` and `tools.<tool>.usable` yes | no
@@ -35,6 +41,7 @@ from ..base import ToolAdapter, ToolError
 from ..discovery import safe_which
 from ..ffmpeg_skill.adapter import run_process_group
 from ..skill_process import ContractError, as_dict, breaking_drift as _breaking_drift, drift_report, one_json_document, same_file, sha256_file
+from .retime import loop_segments, retime_request
 from .locate import PACKAGE_ID, HyperframesSkill, locate_hyperframes  # noqa: F401  (re-exported)
 
 SKILL_ID = PACKAGE_ID
@@ -67,6 +74,12 @@ CODEC = "prores"            # ProRes 4444 with alpha: what rendered_layer reads 
 SEGMENT_NAMES = ("in", "loop", "out")
 FONT_EXTENSIONS = (".otf", ".ttf", ".woff2")
 TEMPLATE_RE = re.compile(r"^[a-z][a-z0-9-]{0,63}$")
+# a production with no source media (ADR-151): the render's codec by name and its file's extension, and what the style templates need of the contract
+BLANK_EXTENSIONS = {"h264": ".mp4", "vp9": ".webm", "prores": ".mov"}
+BLANK_ARGS = ("template", "values", "kit", "font", "duration", "cards", "bpm", "music", "music_seconds", "loop", "alpha", "codec", "width", "height")
+BLANK_MIN_VERSION = (0, 15)
+AUDIO_EXTENSIONS = (".wav", ".mp3", ".m4a", ".aac", ".flac", ".ogg", ".opus")
+KIT_EXTENSIONS = (".json",)
 SENT = ("template", "values", "font", "request", "segments", "workers")
 # the contract's error kinds (error.kinds) → the agent's recovery class
 ERROR_CLASSES: Dict[str, str] = {"input": "INVALID_ARGS", "missing_tool": "TOOL_MISSING", "timeout": "TIMEOUT", "render": "SKILL_ERROR", "encode": "SKILL_ERROR",
@@ -282,6 +295,8 @@ class HyperframesAdapter(ToolAdapter):
         args = dict(op.args)
         if op.tool != TOOL_RENDER:
             raise ToolError(f"{SKILL_ID} adapter does not support {op.tool}")
+        if "blank" in args:   # ADR-151: a production with no source media
+            return self._build_blank(op, args, paths, timeout)
         unknown = sorted(k for k in args if k not in SENT + ("output",))
         if unknown:
             raise ToolError(f"unknown argument(s) {unknown} (the agent sends only {', '.join(SENT)}; the codec is always {CODEC})")
@@ -337,6 +352,181 @@ class HyperframesAdapter(ToolAdapter):
         return {"steps": steps, "output": out, "timeout": t, "segments": segments, "segments_inject": bool(template and segments), "request": req_path,
                 "scene": scene_dir, "files": files, "template": template, "values": args.get("values") if template else None}
 
+    # ---- a production with no source media (ADR-151): style template -> the request stretched to the length and the copy -> scene -> render
+    def blank_problems(self) -> List[str]:
+        """What a blank production needs of the live contract: the style templates (0.15), `template --kit` and `--font`, render's h264 and prores codecs.
+        Empty: usable. The same list says why a pinned older Skill cannot plan one."""
+        errs: List[str] = []
+        ver = tuple(int(x) for x in re.findall(r"\d+", str(self.version))[:2]) or (0, 0)
+        if ver < BLANK_MIN_VERSION:
+            errs.append(f"hyperframes-skill {self.version} has no style templates (0.15 and later)")
+        for k in ("kit", "font", "values", "output"):
+            if k not in _props(self.contract, "hyperframes-skill/template"):
+                errs.append(f"template lacks {k} in its input_schema")
+        codecs = as_dict(_props(self.contract, TOOL_RENDER).get("codec")).get("enum") or []
+        errs += [f"render's codec enum has no {c}" for c in ("h264", "prores") if c not in codecs]
+        return errs
+
+    def _build_blank(self, op: Operation, args: Dict[str, Any], paths: Dict[str, str], timeout: Optional[float]) -> Dict[str, Any]:
+        b = args.get("blank")
+        extra = sorted(k for k in args if k not in ("blank", "output", "workers"))
+        if not isinstance(b, dict) or extra:
+            raise ToolError(f"a blank production takes blank / output / workers, got {extra or 'no blank object'}")
+        unknown = sorted(k for k in b if k not in BLANK_ARGS)
+        if unknown:
+            raise ToolError(f"unknown blank argument(s) {unknown}; known: {', '.join(BLANK_ARGS)}")
+        template = b.get("template")
+        if not isinstance(template, str) or not TEMPLATE_RE.match(template) or not template.startswith("style-"):
+            raise ToolError(f"template must be one of the style templates (style-<name>), got {template!r}")
+        values = b.get("values") or {}
+        if not isinstance(values, dict) or any(not isinstance(k, str) or isinstance(v, (dict, list)) for k, v in values.items()):
+            raise ToolError("values must be an object of plain values (text, number, true / false)")
+        dur = b.get("duration")
+        if isinstance(dur, bool) or not isinstance(dur, (int, float)) or not 1 <= float(dur) <= 600:
+            raise ToolError(f"duration must be 1-600 seconds, got {dur!r}")
+        cards = b.get("cards")
+        if not isinstance(cards, list) or not cards or any(not isinstance(c, dict) or not str(c.get("title") or "").strip() for c in cards):
+            raise ToolError("cards must be a non-empty list of {title, subtitle?}")
+        codec = b.get("codec") or "h264"
+        if codec not in BLANK_EXTENSIONS:
+            raise ToolError(f"codec must be one of {', '.join(BLANK_EXTENSIONS)}, got {codec!r}")
+        alpha, loop = b.get("alpha") is True, b.get("loop") is True
+        if alpha and codec == "h264":
+            raise ToolError("a clip with alpha needs the prores or vp9 codec (h264 has no alpha plane)")
+        if loop and b.get("music"):
+            raise ToolError("an audio layer cannot play through a seamless loop segment: give a loop or music, not both")
+        bpm = b.get("bpm")
+        if bpm is not None and (isinstance(bpm, bool) or not isinstance(bpm, (int, float)) or not 20 <= float(bpm) <= 400):
+            raise ToolError(f"bpm must be 20-400, got {bpm!r}")
+        out = paths.get(args.get("output"), args.get("output")) if isinstance(args.get("output"), str) else None
+        if not out:
+            raise ToolError("output missing")
+        out = os.path.realpath(os.path.abspath(out))
+        if not self.workspace or not self._within(self.workspace, out):
+            raise ToolError(f"output is outside the workspace: {os.path.basename(out)}")
+        if Path(out).suffix.lower() != BLANK_EXTENSIONS[codec]:
+            raise ToolError(f"output must be a {BLANK_EXTENSIONS[codec]} for the {codec} codec: {os.path.basename(out)}")
+        work, stem = os.path.dirname(out), Path(out).stem
+        t = max(1.0, min(86400.0, float(timeout or self.default_timeout)))
+        req_path, scene_dir = os.path.join(work, f"{stem}.request.json"), os.path.join(work, f"{stem}.scene")
+        tpl_path = os.path.join(work, f"{stem}.template.json")
+        vpath = os.path.join(work, f"{stem}.values.json")
+        targv = [template, f"--values={vpath}", f"--output={tpl_path}", "--json", "--overwrite"]
+        kit = font = music = None
+        if b.get("kit") is not None:
+            kit = self._user_file(b["kit"], "kit", paths, KIT_EXTENSIONS)
+            targv.append(f"--kit={kit}")
+        if b.get("font") is not None:
+            font = self._user_file(b["font"], "font", paths, FONT_EXTENSIONS)
+            targv.append(f"--font={font}")
+        if b.get("music") is not None:
+            music = self._user_file(b["music"], "music", paths, AUDIO_EXTENSIONS)
+        rargv = [scene_dir, f"--output={out}", f"--codec={codec}"] + (["--segments"] if loop else [])
+        w = args.get("workers")
+        if w is not None:
+            if w != "auto" and (isinstance(w, bool) or not isinstance(w, int) or not 1 <= w <= 8):
+                raise ToolError(f"workers must be auto or 1-8, got {w!r}")
+            rargv.append(f"--workers={w}")
+        if self.ffmpeg_skill_dir:
+            rargv.append(f"--ffmpeg-skill={self.ffmpeg_skill_dir}")
+        rargv += ["--json", "--overwrite", f"--timeout={t:g}"]
+        steps = [("template", targv), ("scene", [req_path, f"--output={scene_dir}", "--json"]), ("render", rargv)]
+        if self.policy is not None:
+            self.policy.check_output(out, [p for p in (kit, font, music) if p])
+        return {"blank": True, "steps": steps, "output": out, "timeout": t, "request": req_path, "template_request": tpl_path, "scene": scene_dir,
+                "values": (vpath, values), "duration": float(dur), "cards": [dict(c) for c in cards], "bpm": None if bpm is None else float(bpm), "music": music,
+                "music_seconds": b.get("music_seconds"), "loop": loop, "alpha": alpha, "codec": codec, "width": b.get("width"), "height": b.get("height"),
+                "template": template, "kit": kit, "font": font}
+
+    def _run_blank(self, op: Operation, b: Dict[str, Any], t0: float, dry_run: bool, attempt: int) -> ToolResult:
+        commands = [" ".join(["hyperframes-skill", name] + argv) for name, argv in b["steps"]]
+        if dry_run:
+            return ToolResult(op.id, op.tool, True, 0, None, {"skill": {"id": SKILL_ID, "version": self.version}, "status": "dry_run", "commands": commands},
+                              commands, "", round(time.time() - t0, 3), attempt, True)
+        why = self.blank_problems()
+        if why:
+            return self._fail(op, attempt, dry_run, t0, 127, "missing_tool", "this hyperframes-skill cannot make a blank production: " + "; ".join(why), commands=commands)
+        Path(b["output"]).parent.mkdir(parents=True, exist_ok=True)
+        vpath, values = b["values"]
+        Path(vpath).write_text(json.dumps(values, ensure_ascii=False, sort_keys=True), encoding="utf-8")   # the agent's own intermediate, never the user's file
+        if os.path.isdir(b["scene"]):
+            shutil.rmtree(b["scene"])   # the scene of an earlier attempt of this step (its own directory in the job)
+        docs: Dict[str, Dict[str, Any]] = {}
+        tail = ""
+        retimed: Dict[str, Any] = {}
+        for name, argv in b["steps"]:
+            if name == "scene":
+                try:   # the style template's request, stretched to the length and the copy (retime.py); the Skill's `scene` then checks it
+                    base = json.loads(Path(b["template_request"]).read_text(encoding="utf-8"))
+                    req = retime_request(base, b["duration"], b["cards"], b["bpm"], b["music"], b["music_seconds"])
+                    if b["loop"]:
+                        req["segments"] = loop_segments(req, b["bpm"])
+                    if (b["width"] and int(req.get("width")) != int(b["width"])) or (b["height"] and int(req.get("height")) != int(b["height"])):
+                        return self._fail(op, attempt, dry_run, t0, 9, "INVALID_OUTPUT", f"the template's frame is {req.get('width')}x{req.get('height')}, planned {b['width']}x{b['height']}", commands=commands)
+                    Path(b["request"]).write_text(json.dumps(req, ensure_ascii=False, sort_keys=True), encoding="utf-8")
+                    retimed = req
+                except (OSError, ValueError, TypeError) as e:
+                    return self._fail(op, attempt, dry_run, t0, 2, "INVALID_REQUEST", f"the style template's request could not be fitted to the brief: {e}", commands=commands)
+            budget = b["timeout"] + PROCESS_MARGIN if name == "render" else 300.0
+            code, out, err = self._call(name, argv, budget * (4 if name == "render" and b["loop"] else 1))
+            tail = "\n".join(err.strip().splitlines()[-12:])
+            if code == 124 and not out.strip():
+                return self._fail(op, attempt, dry_run, t0, 124, "TIMEOUT", f"hyperframes-skill {name} exceeded its time limit", retryable=True, commands=commands)
+            try:
+                doc = one_json_document(out, f"hyperframes-skill {name}")
+            except ToolError as e:
+                return self._fail(op, attempt, dry_run, t0, code if code else 9, "INVALID_OUTPUT", f"{e} (exit {code}) {tail[-300:]}".strip(), commands=commands)
+            if doc.get("status") != "completed":
+                e = as_dict(doc.get("error"))
+                kind = str(e.get("kind") or "internal")
+                msg = f"{name}: {e.get('message') or tail or 'failed'}" + (f" (hint: {e['hint']})" if e.get("hint") else "")
+                return self._fail(op, attempt, dry_run, t0, code if code else 1, kind if kind in ERROR_CLASSES else "internal", msg, retryable=kind == "timeout", commands=commands)
+            if doc.get("verified") is not True or code != 0:
+                bad = [v for v in doc.get("verification") or [] if isinstance(v, dict) and v.get("ok") is False]
+                return self._fail(op, attempt, dry_run, t0, code if code else 9, "INVALID_OUTPUT", f"{name} result not admitted: not verified ({json.dumps(bad, sort_keys=True)[:300]})", commands=commands)
+            docs[name] = doc
+        r, sc = docs["render"], docs["scene"]
+        exp = as_dict(r.get("expected"))
+        bad: List[str] = []
+        if not same_file(str(r.get("output") or ""), b["output"]):
+            bad.append(f"render {os.path.basename(str(r.get('output') or ''))!r} is not the planned {os.path.basename(b['output'])}")
+        if not os.path.isfile(b["output"]) or os.path.getsize(b["output"]) == 0:
+            bad.append("the render is missing or empty although the Skill reported success")
+        if exp.get("codec") != b["codec"]:
+            bad.append(f"codec {exp.get('codec')!r} is not {b['codec']}")
+        if abs(float(exp.get("duration") or 0) - b["duration"]) > 1e-3:
+            bad.append(f"duration {exp.get('duration')} s is not the planned {b['duration']:g} s")
+        for k in ("width", "height"):
+            if b[k] and int(exp.get(k) or 0) != int(b[k]):
+                bad.append(f"{k} {exp.get(k)} is not the planned {b[k]}")
+        alpha = as_dict(r.get("alpha"))
+        if b["alpha"] and (alpha.get("mode") != "straight" or alpha.get("channel") is False):
+            bad.append(f"alpha was asked for but the render has none (alpha {json.dumps(alpha, sort_keys=True)[:120]})")
+        if b["music"] and exp.get("audio") is not True:
+            bad.append("music was asked for but the render reports no audio stream")
+        fs = as_dict(r.get("ffmpeg_skill"))
+        if fs.get("status") == "FAILED":
+            bad.append(f"ffmpeg-skill's cross-check FAILED: {fs.get('reason') or ''}")
+        if b["loop"]:
+            seam = as_dict(r.get("loop_seam"))
+            if seam.get("ok") is not True:
+                bad.append(f"the loop seam is not clean (loop_seam {json.dumps(seam, sort_keys=True)[:160]})")
+        if bad:
+            return self._fail(op, attempt, dry_run, t0, 9, "INVALID_OUTPUT", "hyperframes-skill result not admitted: " + "; ".join(bad), commands=commands)
+        hf = as_dict(r.get("hyperframes"))
+        nested = [c for d in docs.values() for c in d.get("commands") or [] if isinstance(c, dict)]
+        lock = as_dict(sc.get("beat_lock"))
+        data = {"skill": {"id": SKILL_ID, "version": self.version}, "status": "ok", "blank": True, "codec": b["codec"], "output": b["output"], "sha256": sha256_file(b["output"]),
+                "template": b["template"], "values": values, "request": {"path": b["request"], "sha256": sha256_file(b["request"])}, "expected": exp,
+                "alpha": {k: alpha.get(k) for k in ("mode", "channel")}, "hyperframes": {"version": hf.get("version"), "chromium": as_dict(hf.get("chromium")).get("source")},
+                "ffmpeg_skill": {k: fs.get(k) for k in ("status", "reason") if fs.get(k) is not None},
+                "segments": retimed.get("segments"), "loop_seam": {k: as_dict(r.get("loop_seam")).get(k) for k in ("measured", "frames", "wrap_diff", "max_step_diff", "tolerance", "ok")} if b["loop"] else None,
+                "beat_lock": {k: lock.get(k) for k in ("source", "bpm", "division", "interval", "snap", "beats")} if lock else None,
+                "beat_moves": [{k: l.get(k) for k in ("layer", "given", "snapped", "frame_error")} for l in lock.get("layers") or [] if isinstance(l, dict)][:60],
+                "cards": len(b["cards"]), "text_units": sc.get("text_units"), "lint": as_dict(sc.get("lint")).get("warnings"),
+                "commands": commands, "tool_commands": [{"program": c.get("program"), "argv": [str(a) for a in c.get("argv") or []][:40], "exit_code": c.get("exit_code")} for c in nested][:60]}
+        return ToolResult(op.id, op.tool, True, 0, b["output"], data, commands, tail, round(time.time() - t0, 3), attempt, False)
+
     def preview(self, op: Operation, paths: Dict[str, str]) -> List[str]:
         try:
             return [" ".join(["hyperframes-skill", name] + argv) for name, argv in self.build(op, paths)["steps"]]
@@ -377,6 +567,8 @@ class HyperframesAdapter(ToolAdapter):
             b = self.build(op, paths, timeout)
         except ToolError as e:
             return self._fail(op, attempt, dry_run, t0, 2, "INVALID_REQUEST", str(e))
+        if b.get("blank"):
+            return self._run_blank(op, b, t0, dry_run, attempt)
         commands = [" ".join(["hyperframes-skill", name] + argv) for name, argv in b["steps"]]
         if dry_run:
             return ToolResult(op.id, op.tool, True, 0, None, {"skill": {"id": SKILL_ID, "version": self.version}, "status": "dry_run", "commands": commands},

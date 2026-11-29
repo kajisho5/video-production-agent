@@ -108,7 +108,7 @@ ECOSYSTEM_JOBS = {
     "still_image_edit": ("imagemagick-skill", "imagemagick-skill", "npx imagemagick-skill"),
     # ADR-080: blender-skill / hyperframes-skill are named by their own skill_id (the prefix of the tool id their pinned contract provides)
     "render_3d": ("blender-skill", "blender-skill", "npx blender-skill"),
-    "html_scene_render": ("hyperframes-skill", "hyperframes-skill", f"git clone {_GH}hyperframes-skill && cd hyperframes-skill && npm ci"),
+    # html_scene_render (hyperframes-skill) left this table with its adapter (ADR-151 / ADR-153): the implemented skill of the same name (tests/test_blank.py)
     # ADR-115: one disc job; bdmvkit / vtskit / udfkit / dvdcc are the kits oncemore runs (their former jobs named tool ids they do not have)
     "disc_author": ("oncemore", "oncemore", "pip install git+https://github.com/kajisho5/oncemore"),
 }
@@ -266,8 +266,17 @@ class EcosystemJobHandoffTests(unittest.TestCase):
         self.assertIn("remotion.comp", str(cm.exception))
         self.assertEqual(svc.registry.get("measured_motion").tools, ["remotion-ffmpeg-skill/pipeline"])
 
-    def test_html_scene_render(self):
-        self.assert_handoff("html_scene_render")
+    def test_html_scene_render_moved_to_the_hyperframes_adapter(self):
+        """ADR-153: `job.html_scene_render` is no longer a handoff switch (nor its `.scene` / `.codec`); it is refused with how the implemented skill is asked
+        for: a plan with no input file, a brief and --copy (ADR-151)."""
+        tmp = tempfile.mkdtemp()
+        svc = Service(workspace=tmp, adapter=FakeAdapter(), caps=FakeCaps())
+        for key in ("job.html_scene_render", "job.html_scene_render.scene", "job.html_scene_render.codec"):
+            with self.assertRaises(ValueError) as cm:
+                svc.plan([fake_media(tmp)], "youtube", user_requirements={key: True})
+            self.assertIn("a clip from nothing is implemented", str(cm.exception))
+        self.assertEqual(svc.registry.get("html_scene_render").phase, 1)
+        self.assertEqual(svc.registry.get("html_scene_render").tools, ["hyperframes-skill/render"])
 
     def test_document_verification_moved_to_the_artifacts_adapter(self):
         """ADR-095: `job.document_verification` is no longer a handoff switch; it is refused with how the implemented step is asked for."""

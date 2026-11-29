@@ -175,6 +175,15 @@ jobs:
           VIDEO_AGENT_HYPERFRAMES_DIR: "${{ github.workspace }}/../hyperframes-skill"
           VIDEO_AGENT_FFMPEG_SKILL_DIR: "${{ github.workspace }}/../ffmpeg-skill"
           VIDEO_AGENT_MOTION_GRAPHICS_DIR: "${{ github.workspace }}/../motion-graphics-skill"
+      # ADR-151: a production with no source media on the real hyperframes-skill: the numbers this repository holds about the style templates against its live
+      # `template --list`, and -- where a headless Chromium is found (not on these runners) -- a clip made from the copy and probed against the plan
+      - id: blank
+        if: matrix.shard == 1
+        run: python -m unittest -v tests.test_blank.BlankRealSkillTests 2>&1 | tee "$TEST_LOGS/blank.log"
+        continue-on-error: ${{ inputs.siblings == 'main' }}
+        env:
+          VIDEO_AGENT_HYPERFRAMES_DIR: "${{ github.workspace }}/../hyperframes-skill"
+          VIDEO_AGENT_FFMPEG_SKILL_DIR: "${{ github.workspace }}/../ffmpeg-skill"
       # the canary keeps, per test step this shard runs, its outcome (success / failure when it ran; skipped / cancelled when a step before it
       # failed) and its failing test ids (unittest's FAIL: / ERROR: lines). A step that failed with no test id (discovery, an import, a crash)
       # is reported by the canary as a failure of its own.

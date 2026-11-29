@@ -236,6 +236,13 @@ def classify(name: str, args: Mapping[str, Any], perms: Permissions, workspace: 
             from .agent.offload import is_card_input
             if not args.get("ai_brief", True) and not any(is_card_input(i) for i in inputs):
                 spend("plan without ai_brief asks the configured AI provider")
+        elif args.get("copy") and args.get("name"):   # ADR-151: a plan with no input file writes <workspace>/plans/<name>.blank.project.json
+            from .project.ir import default_blank_plan_path
+            out = default_blank_plan_path(workspace, str(args["name"]))
+            call.writes.append(out)
+            if os.path.lexists(out):
+                raise_to(DESTRUCTIVE, {"action": "overwrite", **_file_facts(out),
+                                       "detail": "a plan with this name and no source media exists; planning again replaces it with its approvals"})
     elif name == "revise":
         if project:
             call.writes.append(str(project))
