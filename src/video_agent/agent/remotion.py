@@ -23,7 +23,7 @@ import os
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from ..models import Requirement
-from ..tools.remotion.adapter import COMPOSITIONS, CUTTING_COMPOSITIONS, EMPHASIS_AUTO, EMPHASIS_STYLES, PACKAGE_ID
+from ..tools.remotion.adapter import COMPOSITIONS, CUTTING_COMPOSITIONS, EMPHASIS_AUTO, EMPHASIS_STYLES, LAYERS_SCHEMA, PACKAGE_ID
 from .editing import EditRequirementError
 
 PREFIX = "remotion."
@@ -31,7 +31,8 @@ SWITCH = "remotion.comp"
 SUBJECT = "video.measured_motion"
 SKILL = "measured_motion"
 FILE_KEYS = ("captions", "options", "font_file", "words", "emphasis")   # ADR-171: words / emphasis are the user's files (or, below, the agent's own lists)
-BOOL_KEYS = ("beats", "conform", "fast")
+BOOL_KEYS = ("beats", "conform", "fast", "layers")
+LAYER_COMPOSITIONS = ("Captioned", "Karaoke", "Titled")   # ADR-175: the compositions of the agent's list that `--layers` can split (Emphasis / KineticType are not in the agent's list)
 # ADR-171 (Emphasis, remotion-ffmpeg-skill 0.21.0): `remotion.words=transcript` takes the word timings of the transcript of this plan (the words on the delivered
 # timeline), `remotion.emphasis` is a file or a list of words / {text, at?, style?}, `remotion.emphasis_auto` is numbers and / or names
 WORDS_KEY, EMPHASIS_KEY, AUTO_KEY = PREFIX + "words", PREFIX + "emphasis", PREFIX + "emphasis_auto"
@@ -71,6 +72,9 @@ def parse_remotion_requirements(values: Dict[str, Any], pass_on: Optional[bool] 
     if comp not in COMPOSITIONS:
         raise EditRequirementError(f"{SWITCH} must be one of {', '.join(COMPOSITIONS)}, got {comp!r}")
     out: Dict[str, Any] = {"comp": comp}
+    if _on(given.get(PREFIX + "layers")) and comp not in LAYER_COMPOSITIONS:
+        raise EditRequirementError(f"{PREFIX}layers: the Remotion Skill's --layers writes the graphic groups of {', '.join(LAYER_COMPOSITIONS)} (and Emphasis / KineticType, "
+                                   f"which this agent does not plan); {comp} has none to split")
     proj = given.get("remotion.project")
     if not isinstance(proj, str) or not os.path.isfile(os.path.join(proj, "package.json")):
         raise EditRequirementError(f"remotion.project must name a Remotion project made by {PACKAGE_ID}'s init.py (a folder with package.json); "
@@ -110,6 +114,10 @@ def parse_remotion_requirements(values: Dict[str, Any], pass_on: Optional[bool] 
             if v in _ON:
                 out[k] = True
     return out
+
+
+def _on(v: Any) -> bool:
+    return (v.strip().lower() if isinstance(v, str) else v) in _ON
 
 
 def _emphasis_list(v: Any) -> List[Any]:
@@ -169,7 +177,9 @@ def decide_remotion(eng: Any, m: Dict[str, Requirement], subjects: List[Tuple[st
     if p is None:
         return
     installed = os.path.isfile(os.path.join(p["project"], "node_modules", "remotion", "package.json"))   # the file the Skill's doctor reads
-    words = ", ".join(f"{k} {os.path.basename(str(v)) if k in FILE_KEYS + ('project',) else (f'{len(v)} word(s)' if k in DATA_KEYS else v)}" for k, v in p.items() if k != "comp")
+    words = ", ".join(f"{k} {os.path.basename(str(v)) if k in FILE_KEYS + ('project',) else v}" for k, v in p.items() if k != "comp")
+    if p.get("layers"):   # ADR-175
+        words += " (one alpha ProRes 4444 file per graphic group and a layers@1 manifest beside the composite, for an editor)"
     for subject, sources in subjects:
         src = [a for a in analysis.assets if a.id in sources]
         ev = [r.id for r in reqs] + probe_ids_of(sources)

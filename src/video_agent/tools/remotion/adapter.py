@@ -34,6 +34,7 @@ from ...models import Operation, ToolResult
 from ...skills.contract import SkillPackage, ToolSpec
 from ..base import ToolAdapter, ToolError
 from ..ffmpeg_skill.adapter import run_process_group
+from ..color_grading.adapter import ALPHA_PIX_FMT_RE
 from ..skill_process import ContractError, as_dict, breaking_drift as _breaking_drift, drift_report, one_json_document, same_file
 from .locate import PACKAGE_ID, RemotionSkill, locate_remotion  # noqa: F401  (re-exported)
 
@@ -51,9 +52,14 @@ SUPPORTED_SKILL_VERSIONS = ("0.12.", "0.13.", "0.14.", "0.15.", "0.19.", "0.21."
 # the compositions that keep the source's clock (the agent's later steps and QA expect the length it planned); Jumpcut and Highlights cut the
 # picture (their length is known only after the render) and are not planned here
 COMPOSITIONS = ("Captioned", "PeakPulse", "Titled", "BeatMontage", "Karaoke", "Pip", "Emphasis")   # ADR-171: Emphasis (remotion-ffmpeg-skill 0.21.0 --words / --emphasis / --emphasis-auto) draws on the source's clock too
+LAYER_COMPOSITIONS = ("Captioned", "Karaoke", "Titled")   # ADR-175: the compositions of this list that `--layers` splits (the Skill adds Emphasis and KineticType, which are not planned here)
 CUTTING_COMPOSITIONS = ("Jumpcut", "Highlights")
 # the inputSchema keys the agent may send; not aspect / width / fit (they change the frame the agent's later steps plan on)
 SENT = ("project", "comp", "captions", "options", "beats", "conform", "fast", "font_file")
+# ADR-175 (remotion-ffmpeg-skill 0.19.0+): `--layers`, one transparent ProRes 4444 file per graphic group and a layers@1 manifest beside the render. Sent only when a plan
+# asks for it, so an older supported checkout (0.12 - 0.15) that has no such flag still passes the contract check and refuses only that request
+OPTIONAL_SENT = ("layers",)
+LAYERS_SCHEMA = "remotion-ffmpeg-skill/layers@1"
 FILE_KEYS = ("captions", "options", "font_file")
 # ADR-171: the emphasis options (0.21.0). Not in SENT: an older Skill has none of them, so they are checked against the live contract when they are used.
 #   words / emphasis        -- the user's files; words_data / emphasis_data -- the same, as the agent's own lists (written as a file in the step's folder)
@@ -291,7 +297,7 @@ class RemotionAdapter(ToolAdapter):
             raise ToolError(f"{SKILL_ID} adapter does not support {op.tool}")
         if "blank" in args:   # ADR-152: a production with no source media
             return self._build_blank(args, paths, timeout)
-        unknown = sorted(k for k in args if k not in SENT + EMPHASIS_ARGS + ("input", "output"))
+        unknown = sorted(k for k in args if k not in SENT + OPTIONAL_SENT + EMPHASIS_ARGS + ("input", "output"))
         if unknown:
             raise ToolError(f"unknown pipeline argument(s) {unknown} (the agent sends only {', '.join(SENT + EMPHASIS_ARGS)}: delivery, brand and chapters are its own)")
         src = self._user_path(args.get("input"), "input", paths)
@@ -315,16 +321,23 @@ class RemotionAdapter(ToolAdapter):
         for k in FILE_KEYS:
             if args.get(k) is not None:
                 argv.append(f"--{k.replace('_', '-')}={self._user_path(args[k], k, paths)}")
-        for k in ("beats", "conform", "fast"):
+        for k in ("beats", "conform", "fast", "layers"):
             if args.get(k) is not None:
                 if not isinstance(args[k], bool):
                     raise ToolError(f"{k} must be true / false")
                 if args[k]:
+                    if k in OPTIONAL_SENT and k not in _pipeline_props(self.contract):
+                        raise ToolError(f"the installed remotion-ffmpeg-skill ({self.version}) has no pipeline --{k}, which this step needs (0.19.0 or later)")
                     argv.append(f"--{k}")
         inline = self._emphasis_argv(args, argv, os.path.dirname(out), paths, comp)
         t = max(1.0, min(86400.0, float(timeout or self.default_timeout)))
         argv += [f"--out-dir={os.path.dirname(out)}", "--json", f"--timeout={t:g}"]
-        return {"argv": argv, "output": out, "timeout": t, "comp": comp, "inline_files": inline}
+        layers = None
+        if args.get("layers") is True:
+            if comp not in LAYER_COMPOSITIONS:
+                raise ToolError(f"layers: {comp} has no graphic groups to split ({', '.join(LAYER_COMPOSITIONS)} do)")
+            layers = {"manifest": str(Path(out).with_suffix("")) + ".layers.json", "directory": str(Path(out).with_suffix("")) + ".layers"}   # where pipeline.py / render.py write them
+        return {"argv": argv, "output": out, "timeout": t, "comp": comp, "layers": layers, "inline_files": inline}
 
     def _emphasis_argv(self, args: Dict[str, Any], argv: List[str], out_dir: str, paths: Dict[str, str], comp: str) -> Dict[str, str]:
         """ADR-171: --words / --emphasis / --emphasis-auto (remotion-ffmpeg-skill 0.21.0), added to `argv`; returns {path: text} of the files the agent writes itself
@@ -529,10 +542,57 @@ class RemotionAdapter(ToolAdapter):
             why.append(f"the steps {steps} do not end with the draw")
         if why or code != 0:
             return self._fail(op, attempt, dry_run, t0, code if code else 9, "INVALID_OUTPUT", "remotion-ffmpeg-skill result not admitted: " + "; ".join(why or [f"exit {code} with a completed result"]))
+        layers = None
+        if b.get("layers"):
+            layers, lwhy = self._admit_layers(doc.get("layers"), b)
+            if lwhy:
+                return self._fail(op, attempt, dry_run, t0, code if code else 9, "INVALID_OUTPUT", "remotion-ffmpeg-skill layers not admitted: " + "; ".join(lwhy))
         data = {"skill": {"id": SKILL_ID, "version": self.version}, "status": "ok", "comp": b["comp"], "render": b["output"], "verified": True,
                 "look": doc.get("look"), "warnings": [str(w)[:600] for w in doc.get("warnings") or []],
                 "steps": [{k: as_dict(s).get(k) for k in ("step", "status")} for s in doc.get("steps") or []], "commands": [command]}
+        if layers is not None:
+            data["layers"] = layers
         return ToolResult(op.id, op.tool, True, 0, b["output"], data, [command], tail, round(time.time() - t0, 3), attempt, False)
+
+    def _admit_layers(self, got: Any, b: Dict[str, Any]) -> "Tuple[Optional[Dict[str, Any]], List[str]]":
+        """ADR-175: the layers a `--layers` run reports, read back from the files: the manifest is the planned `<render>.layers.json` and a layers@1 document of
+        this composition; every layer file is a ProRes 4444 .mov with an alpha plane inside `<render>.layers/`, and all of them (and the manifest) agree on the frame
+        count; the manifest's frames equal the composite's. A claim the files do not bear out is refused, never repaired."""
+        why: List[str] = []
+        got = as_dict(got)
+        want = b["layers"]
+        man = str(got.get("manifest") or "")
+        files = [str(f) for f in got.get("files") or []]
+        if not same_file(man, want["manifest"]) or not os.path.isfile(want["manifest"]):
+            return None, [f"the manifest {os.path.basename(man) or '(none)'!r} is not the planned {os.path.basename(want['manifest'])}"]
+        try:
+            doc = as_dict(json.loads(Path(want["manifest"]).read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            return None, [f"{os.path.basename(want['manifest'])} is not JSON"]
+        rows = [as_dict(x) for x in doc.get("layers") or []]
+        if doc.get("schema") != LAYERS_SCHEMA:
+            why.append(f"manifest schema {doc.get('schema')!r} is not {LAYERS_SCHEMA}")
+        if doc.get("composition") != b["comp"]:
+            why.append(f"manifest composition {doc.get('composition')!r} is not {b['comp']}")
+        if not rows:
+            why.append("the manifest names no layer")
+        if sorted(os.path.realpath(f) for f in files) != sorted(os.path.realpath(str(r.get("file") or "")) for r in rows):
+            why.append("the files the Skill reported are not the files its manifest names")
+        frames = doc.get("frames")
+        for r in rows:
+            f = str(r.get("file") or "")
+            if not os.path.isfile(f) or os.path.getsize(f) == 0:
+                why.append(f"layer file {os.path.basename(f)!r} is missing or empty")
+            elif not self._within(want["directory"], f):
+                why.append(f"layer file {os.path.basename(f)!r} is outside {os.path.basename(want['directory'])}")
+            if r.get("frames") != frames:
+                why.append(f"layer {r.get('group')!r} has {r.get('frames')} frames, the manifest {frames}")
+            if "prores" not in str(r.get("codec") or "").lower() or not ALPHA_PIX_FMT_RE.match(str(r.get("pix_fmt") or "")):
+                why.append(f"layer {r.get('group')!r} is {r.get('codec')!r} {r.get('pix_fmt')!r}, not ProRes with an alpha plane")
+        out = {"manifest": want["manifest"], "directory": want["directory"], "files": [str(r.get("file")) for r in rows], "groups": [r.get("group") for r in rows],
+               "frames": frames, "fps": doc.get("fps"), "width": doc.get("width"), "height": doc.get("height"), "codec": sorted({str(r.get("codec")) for r in rows}),
+               "pix_fmt": sorted({str(r.get("pix_fmt")) for r in rows}), "composite": doc.get("composite")}
+        return out, why
 
 
 def _pipeline_props(contract: Dict[str, Any]) -> Dict[str, Any]:

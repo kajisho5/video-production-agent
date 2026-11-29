@@ -15,7 +15,7 @@ from .editing import (AI_OP, CONDENSE_KEEP_LABEL, CONDENSE_OP, CONDENSE_SKILL, C
                       IMAGE_INSERT_OP, IMAGE_INSERT_SKILL, IMAGE_JOIN_SKILL, OPERATIONS, PROGRAMME, SINGLE_SOURCE_ORDER, TRIM_OP, TRIM_SKILL, concat_fps, concat_segments, input_rate, ir_operation, programme_rate,
                       kept_duration)
 from .image_insert import still_frame
-from .remotion import DATA_KEYS as REMOTION_DATA_KEYS, PARAMS as REMOTION_PARAMS, SKILL as REMOTION_SKILL, SUBJECT as REMOTION_SUBJECT, delivered_words
+from .remotion import DATA_KEYS as REMOTION_DATA_KEYS, LAYERS_SCHEMA as REMOTION_LAYERS_SCHEMA, PARAMS as REMOTION_PARAMS, SKILL as REMOTION_SKILL, SUBJECT as REMOTION_SUBJECT, delivered_words
 from .html_layer import PARAMS as HTML_LAYER_PARAMS, SKILL as HTML_LAYER_SKILL, SUBJECT as HTML_LAYER_SUBJECT, layer_id as html_layer_id
 from .documents import SKILL as DOCUMENT_SKILL, SUBJECT as DOCUMENT_SUBJECT
 from .bgm import BGM_INPUT, BGM_OUTPUT, SUBJECT as BGM_SUBJECT, ir_bgm, skill_of as bgm_skill_of
@@ -559,9 +559,12 @@ def build_plan(decisions: List[Decision], analysis: AnalysisResult, tools: Dict[
             order += 1
             st = ProductionStep(id=f"step_measured_motion_{subject}", order=order, skill=REMOTION_SKILL, tool=tool_for(REMOTION_SKILL), inputs=[current_of[subject]],
                                 params={"asset": subject, **{k: (f"{len(v)} word(s)" if k in REMOTION_DATA_KEYS else os.path.basename(v) if isinstance(v, str) and k not in ("comp", "emphasis_auto") else v)
-                                                            for k, v in p_.items()}}, outputs=[out_id],
+                                                            for k, v in p_.items()}},
+                                outputs=[out_id] + ([f"{out_id}_layers"] if p_.get("layers") else []),   # ADR-175: the layers@1 manifest beside the render
                                 depends_on=[last_of[subject]] if last_of.get(subject) else [], evidence=evidence_of([rd.id]), decision_ids=[rd.id], decision_id=rd.id,
                                 temporal_scope=scope)
+            if p_.get("layers"):
+                outputs.append({"role": "NLE_LAYERS", "logical": f"{out_id}_layers", "format": REMOTION_LAYERS_SCHEMA, "expected": {"source": subject, "composite": out_id, "comp": p_["comp"]}})
             steps.append(st)
             current_of[subject], last_of[subject], scope_of[subject] = out_id, st.id, scope
             summary.append(rd.decision)
@@ -836,9 +839,24 @@ def build_plan(decisions: List[Decision], analysis: AnalysisResult, tools: Dict[
                 ids = [d.id] + ex_ids
                 if not any(x["id"] == t["id"] for x in delivery):
                     delivery.append({"id": t["id"], "preset": t.get("preset"), "platform": t.get("platform", "custom"), "artifact_type": t.get("artifact_type", "MASTER"), "decision_ids": ids,
-                                     **{k: t[k] for k in ("set", "alpha_mode", "key", "qc", "aspect") if k in t}})   # ADR-162: what a delivery preset adds
+                                     **{k: t[k] for k in ("set", "alpha_mode", "key", "qc", "aspect", "loudness") if k in t}})   # ADR-162: what a delivery preset adds
                 art = f"{subject}_delivery_{t['id']}"
-                if t.get("preset"):
+                if t.get("loudness"):   # ADR-176: one loudness version of the finished picture (the video stream-copied), checked against its own target
+                    lv = t["loudness"]
+                    order += 1
+                    ls = ProductionStep(id=f"step_loudness_{t['id']}" if single else f"step_loudness_{t['id']}_{subject}", order=order, skill="loudness_normalization",
+                                        tool=tool_for("loudness_normalization"), inputs=[current], params={"target": t["id"], "target_lufs": lv["lufs"], "true_peak": lv["tp"]}, outputs=[art],
+                                        depends_on=[last_step] if last_step else [], evidence=evidence_of(ids), decision_ids=ids, decision_id=d.id,
+                                        temporal_scope={"start": 0.0, "end": round(dur, 3)} if dur else None)
+                    order += 1
+                    chk = ProductionStep(id=f"step_check_{t['id']}" if single else f"step_check_{t['id']}_{subject}", order=order, skill="delivery_check",
+                                         tool=tool_for("delivery_check"), inputs=[art], params={"platform": t.get("platform", "custom"), "target": t["id"], "target_lufs": lv["lufs"], "true_peak": lv["tp"]},
+                                         outputs=[], depends_on=[ls.id], evidence=evidence_of(ids), decision_ids=ids, decision_id=d.id)
+                    steps.extend([ls, chk])
+                    outputs.append({"role": t.get("artifact_type", "MASTER"), "logical": art, "format": f"loudness:{lv['name']}", "expected": {"platform": t.get("platform", "custom"), "source": subject}})
+                    if first:
+                        summary.append(f"Loudness version '{lv['name']}' ({lv['lufs']:g} LUFS / {lv['tp']:g} dBTP): the picture copied, the audio normalised in two passes, checked with {', '.join(t['qc'])}")
+                elif t.get("preset"):
                     order += 1
                     exp = ProductionStep(id=f"step_export_{t['id']}" if single else f"step_export_{t['id']}_{subject}", order=order, skill="delivery_export",
                                          tool=tool_for("delivery_export"), inputs=[current], params={"preset": t["preset"], "target": t["id"], **({"alpha_mode": t["alpha_mode"]} if t.get("alpha_mode") else {})},

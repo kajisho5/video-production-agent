@@ -542,7 +542,11 @@ def compile_ir(ir: ProjectIR, job_dir: str, tool_versions: Optional[Dict[str, st
                 else:
                     args[k] = op[k]
             args["output"] = out_id
-            add(tool, args, ins, [out_id], list(op.get("decision_ids") or []), st["fp"], skill=REMOTION_SKILL)
+            outs = [out_id]
+            if op.get("layers"):   # ADR-175: pipeline.py --layers writes the manifest beside the render as <render stem>.layers.json (the layer files in <render stem>.layers/)
+                paths[f"{out_id}_layers"] = str(Path(paths[out_id]).with_suffix("")) + ".layers.json"
+                outs.append(f"{out_id}_layers")
+            add(tool, args, ins, outs, list(op.get("decision_ids") or []), st["fp"], skill=REMOTION_SKILL)
             st["current"] = out_id
 
     def dubs(subject: str) -> None:
@@ -855,7 +859,15 @@ def compile_ir(ir: ProjectIR, job_dir: str, tool_versions: Optional[Dict[str, st
         st = state[subject]
         for t in d["delivery"]["targets"]:
             art_id = f"{subject}_delivery_{t['id']}"
-            if t.get("preset"):
+            if t.get("loudness"):   # ADR-176: the finished picture with its audio set to this version's loudness (ffmpeg-skill loudness: the video stream-copied, two passes)
+                ext = Path(paths[st["current"]]).suffix.lstrip(".").lower() or "mp4"
+                paths[art_id] = str(job / "artifacts" / f"{st['stem']}_{t['id']}.{ext}")
+                lv = t["loudness"]
+                add(tool_for("loudness_normalization", t["id"]), {"input": st["current"], "lufs": lv["lufs"], "tp": lv["tp"], "output": art_id}, [st["current"]], [art_id],
+                    list(t.get("decision_ids") or []), st["fp"], skill="loudness_normalization")
+                add(tool_for("delivery_check", t["id"]), {"input": art_id, "platform": t.get("platform", "custom"), "lufs": lv["lufs"], "tp": lv["tp"]}, [art_id], [], list(t.get("decision_ids") or []), st["fp"],
+                    kind="qa", skill="delivery_check")
+            elif t.get("preset"):
                 ext = {"prores": "mov", "gif": "gif"}.get(t["preset"], "mp4")
                 if t.get("set"):   # ADR-162: a delivery preset's files: .mov (.webm for vp9-alpha); a key-fill export writes the key beside the fill as <fill stem>_key.mov
                     ext = dpresets.extension(t["preset"]) or ext
