@@ -144,17 +144,17 @@
     },
     "transcription": {
       "repo": "kajisho5/transcription-skill",
-      "tag": "v0.16.0",
-      "sha": "1eeb2542c5166625046dbd585a8bce34cf15c26d",
-      "version": "0.16.0",
-      "pin": "src/video_agent/tools/transcription/contract_0.16.0.json"
+      "tag": "v0.16.1",
+      "sha": "3bbed392ef99f1c397aa32d7e78a2705f47ca425",
+      "version": "0.16.1",
+      "pin": "src/video_agent/tools/transcription/contract_0.16.1.json"
     },
     "video-editing": {
       "repo": "kajisho5/video-editing-skill",
-      "tag": "v0.9.0",
-      "sha": "873a0ee581493d84ed3838b3833cbd183f29a1e3",
-      "version": "0.9.0",
-      "pin": "src/video_agent/tools/video_editing/contract_0.9.0.json"
+      "tag": "v0.9.1",
+      "sha": "3ebdaa8e4cdae227b3f8b1a25f7d967e9febabb5",
+      "version": "0.9.1",
+      "pin": "src/video_agent/tools/video_editing/contract_0.9.1.json"
     },
     "voice-enhance": {
       "repo": "kajisho5/voice-enhance-skill",
