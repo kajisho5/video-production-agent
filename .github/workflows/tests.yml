@@ -50,6 +50,8 @@ jobs:
       - run: python -m unittest -v tests/test_retakes.py
       # ADR-143: the edit view (the transcript packed to 12 KB, shots, regions, images, provenance; the provider gets the view; word cuts named from it), fake engine + fake provider
       - run: python -m unittest -v tests/test_edit_view.py
+      # ADR-144: self-review at the cuts of a render (boundaries, facts, the brain's verdicts, cut_nudge@1, three rounds), fake engine + fake Skills + fake provider
+      - run: python -m unittest -v tests/test_cut_review.py
       # ADR-161: the opt-in YouTube editing pass (roadmap step 27): derived requirements, the decision that lists every part with its reason; fakes only
       - run: python -m unittest -v tests/test_youtube_pass.py
       - run: python evals/run.py
