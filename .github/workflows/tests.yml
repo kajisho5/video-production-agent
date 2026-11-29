@@ -54,6 +54,8 @@ jobs:
       - run: python -m unittest -v tests/test_cut_review.py
       # ADR-161: the opt-in YouTube editing pass (roadmap step 27): derived requirements, the decision that lists every part with its reason; fakes only
       - run: python -m unittest -v tests/test_youtube_pass.py
+      # ADR-170: pipeline templates (fake engine; the real-engine class skips without ffmpeg-skill)
+      - run: python -m unittest -v tests/test_templates.py
       - run: python evals/run.py
   integration:
     # ADR-117: the real-Skill suite (.github/workflows/integration.yml), with every sibling Skill at the release its pin was taken from

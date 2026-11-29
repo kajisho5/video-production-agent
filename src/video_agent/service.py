@@ -14,6 +14,7 @@ from . import __version__
 from .agent import build_plan, decide, extract_requirements, infer, resolve_intent
 from .agent.ai_reasoning import AIReasoner, build_request, to_inferences
 from .agent import brief as brief_task
+from .agent import templates as templates_task
 from .agent.decision_engine import basis_rows
 from .agent.production_plan import plan_status
 from .agent.editing import PROGRAMME, delivery_subjects, parse_edit_requirements
@@ -1714,6 +1715,7 @@ class Service:
             nd["analysis"]["edit_view"] = view_new
         if editor_obs is not None:   # ADR-098: the read-back is evidence of v(n+1) (v(n) and its snapshot stay as they were)
             nd["analysis"]["observations"] = list(old["analysis"]["observations"]) + [editor_obs.to_dict()]
+        templates_task.reapply(fresh)   # ADR-170: the plan's recorded template floors apply to every version
         fresh.finalize_hash()
         diff = plan_diff(old, nd)
         applied_before = set(old["revision"]["history"][-1]["rejected_decision_ids"]) if old["revision"]["history"] else set()
