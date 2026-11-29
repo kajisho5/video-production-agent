@@ -37,7 +37,7 @@ from .image_prepare import PACKAGE as IMAGE_PACKAGE, describe as describe_prepar
 from .voice import OPERATIONS as VOICE_OPERATIONS, PER_INPUT as VOICE_PER_INPUT, ir_voice_operation
 from .dubbing import OP as DUB_OP, PARAMS as DUB_PARAMS, SKILL as DUB_SKILL, ir_dub_operation
 from .publish import SKILL as PUBLISH_SKILL, SUBJECT as PUBLISH_SUBJECT
-from .editing import TRANSCRIPT_EDIT_OP
+from .editing import RETAKES_OP, TRANSCRIPT_EDIT_OP
 from .word_cut import SUBJECT as WORD_CUT_SUBJECT
 from .cut_review import SUBJECT as NUDGE_SUBJECT, apply_nudges, complement
 from . import chapters as chapters_task
@@ -946,7 +946,12 @@ def build_plan(decisions: List[Decision], analysis: AnalysisResult, tools: Dict[
                        and d.params.get("asset_id") == asset.id), None)
         if te_dec is not None and asset.id in audio_subjects:
             raise ValueError(f"{asset.id}: a transcript edit cuts the picture and the sound together (video-editing-skill CONDENSE); this source is on the audio-production path")
-        cond_spans = (list(cond_dec.params["spans"]) if cond_dec is not None else []) + (list(te_dec.params["spans"]) if te_dec is not None else [])
+        # ADR-160: the retake candidates still in the plan (one decision each; a rejected one is left in the picture) are CONDENSE spans too
+        rt_decs = [d for d in decisions if d.subject == RETAKES_OP and d.type == "TRANSFORM" and d.status != "REJECTED" and d.params.get("asset_id") == asset.id]
+        if rt_decs and asset.id in audio_subjects:
+            raise ValueError(f"{asset.id}: retake candidates cut the picture and the sound together (video-editing-skill CONDENSE); this source is on the audio-production path")
+        cond_spans = (list(cond_dec.params["spans"]) if cond_dec is not None else []) + (list(te_dec.params["spans"]) if te_dec is not None else []) \
+            + [dict(d.params["span"]) for d in rt_decs]
         current = asset.id
         last_step: Optional[str] = None
         if asset.id not in audio_subjects:   # ADR-134: the microphones' automix becomes the clip's sound first; ADR-090: then the faces, before anything re-times it
@@ -975,7 +980,7 @@ def build_plan(decisions: List[Decision], analysis: AnalysisResult, tools: Dict[
             if cond_spans:
                 keep, condensed = subtract_spans(keep, cond_spans, places=6 if te_dec is not None else 3)
                 removed += [[r["start"], r["end"]] for r in condensed]
-                dec_ids += [d.id for d in (cond_dec, te_dec) if d is not None]
+                dec_ids += [d.id for d in (cond_dec, te_dec, *rt_decs) if d is not None]
             if not keep:
                 raise ValueError(f"{asset.id}: the approved proposals and the other cuts remove the whole source; nothing would be left to deliver")
             # ADR-144: the cut points the self-review moved (each a CONFIRM decision): a kept range's edge goes to the position cut_nudge@1 derived; the editor's

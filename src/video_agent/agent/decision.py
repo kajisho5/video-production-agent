@@ -46,9 +46,11 @@ from .image_prepare import PACKAGE as IMAGE_PACKAGE, describe as describe_prepar
 from .voice import OPERATIONS as VOICE_OPERATIONS, decide_voice, parse_voice_requirements
 from .dubbing import decide_dub
 from .publish import decide_publish
-from .editing import TRANSCRIPT_EDIT_OP
+from .editing import RETAKES_OP, TRANSCRIPT_EDIT_OP
+from .retakes import decide_retakes
 from .transcript_edit import decide_transcript_edit
 from .word_cut import AI_INTENT as WORD_CUT_AI_INTENT, SUBJECT as WORD_CUT_SUBJECT, decide_word_cut
+from .semantic_delete import AI_INTENT as SEMANTIC_AI_INTENT, decide_semantic_delete
 from .chapters import AI_INTENT as CHAPTERS_AI_INTENT, decide_chapters
 from .cut_review import decide_cut_nudges
 from .shorts import AI_INTENT as SHORTS_AI_INTENT, decide_shorts
@@ -472,6 +474,9 @@ def decide(reqs: List[Requirement], intent: Intent, analysis: AnalysisResult, in
     # ---- approved cut proposals (ADR-099): the spans of `edit.condense` the user approved by id, cut out of the one source they were measured on
     if CONDENSE_OP in edits:
         decide_condense(eng, edits[CONDENSE_OP], analysis, approval_for, probe_ids_of, cap_block)
+    # ---- retake candidates (ADR-160): video-editing-skill propose's candidates, one CONFIRM decision each, the quoted words in it
+    if RETAKES_OP in edits:
+        decide_retakes(eng, edits[RETAKES_OP], analysis, approval_for, probe_ids_of, cap_block, CONDENSE_SKILL)
     # ---- editing by transcript (ADR-123): the user's selection, placed by transcription-skill select and video-editing-skill ripple
     if TRANSCRIPT_EDIT_OP in edits:
         decide_transcript_edit(eng, edits[TRANSCRIPT_EDIT_OP], analysis, approval_for, probe_ids_of, cap_block, CONDENSE_SKILL)
@@ -824,6 +829,8 @@ def decide(reqs: List[Requirement], intent: Intent, analysis: AnalysisResult, in
     decide_publish(eng, m, decs, subjects, target_list, approval_for, probe_ids_of, cap_block)
     # ---- word-index plans (ADR-109): `edit.word_cut` + the AI's word ranges → the derived cut on the source (CONFIRM), or the refusal recorded
     decide_word_cut(eng, m, analysis, inferences, approval_for, AI_KIND_PREFIX)
+    # ---- semantic deletion (ADR-142): `edit.semantic_delete` + the AI's off-topic / repeated / flubbed cuts → one words.cut decision per cut (CONFIRM at least, protected words never without a request)
+    decide_semantic_delete(eng, m, analysis, inferences, approval_for, AI_KIND_PREFIX)
     # ---- the cut points the self-review moved (ADR-144): one CONFIRM decision each, with the measurement that confirms the fault
     decide_cut_nudges(eng, m, analysis, approval_for)
     # ---- chapters from the transcript (ADR-137): `delivery.chapters` + the AI's segment numbers → container chapters (CONFIRM), or why not
@@ -837,7 +844,7 @@ def decide(reqs: List[Requirement], intent: Intent, analysis: AnalysisResult, in
         if not inf.kind.startswith(AI_KIND_PREFIX):
             continue
         ai_intent = str(inf.data.get("intent") or inf.kind[len(AI_KIND_PREFIX):])
-        if ai_intent in (WORD_CUT_AI_INTENT, CHAPTERS_AI_INTENT, SHORTS_AI_INTENT):
+        if ai_intent in (WORD_CUT_AI_INTENT, SEMANTIC_AI_INTENT, CHAPTERS_AI_INTENT, SHORTS_AI_INTENT):
             continue   # ADR-109: decide_word_cut owns these (a cut, a refusal, or a BLOCK by policy); a recorded one without edit.word_cut is not used
         subjects = INTENT_SUBJECTS.get(ai_intent, ())
         covered_decs = [d for d in decs if d.status != "BLOCKED" and any(d.subject == sub or (sub.endswith(".") and d.subject.startswith(sub)) for sub in subjects)

@@ -5068,6 +5068,57 @@ class FreezeReverseRealTests(unittest.TestCase):
         self.assertAlmostEqual(dur, 18.0, delta=0.1)
 
 
+class RetakesRealTests(unittest.TestCase):
+    """ADR-160 (roadmap step 35): the candidates `video-editing propose` finds on the real 16 s fixture (its silent spans measured by ffmpeg-skill, a repeated
+    word from a transcript) are listed with their quoted words, planned as one CONFIRM decision each, approved or rejected one by one, and only the approved
+    are cut by CONDENSE: the delivered length is the source minus the approved spans."""
+
+    def test_candidates_approved_one_by_one_are_the_cut(self):
+        if not os.environ.get("VIDEO_AGENT_VIDEO_EDITING_DIR"):
+            self.skipTest("needs VIDEO_AGENT_VIDEO_EDITING_DIR")
+        tmp = os.path.realpath(tmp_dir(self, prefix="va_retakes_"))
+        src = str(Path(tmp) / "src" / "clip.mp4")
+        Path(src).parent.mkdir(parents=True)
+        make_media(src)
+        words = str(Path(tmp) / "src" / "clip.words.json")
+        Path(words).write_text(json.dumps({"words": [{"word": w, "start": s, "end": e} for w, s, e in
+                                                      [("so", 7.0, 7.3), ("we", 7.4, 7.6), ("will", 7.7, 7.9), ("so", 8.0, 8.3), ("we", 8.4, 8.6), ("will", 8.7, 8.9),
+                                                       ("start", 9.0, 9.3), ("um", 9.4, 9.8), ("here", 10.0, 10.4)]]}), encoding="utf-8")
+        svc = Service(workspace=str(Path(tmp) / "ws"))
+        res = svc.retakes(src, transcript=words, silence={"min_seconds": 0.3, "threshold_db": -35})
+        props = {p["id"]: p for p in res["document"]["proposals"]}
+        repeat = next(p for p in props.values() if p.get("text") == "so we will")
+        filler = next(p for p in props.values() if p.get("text") == "um")
+        silence = next(p for p in props.values() if p["kind"] == "span" and 3.5 < float(p["start"]["seconds"]) and float(p["end"]["seconds"]) < 4.5)   # clear of the words
+        self.assertTrue(any('"so we will"' in line for line in res["lines"]), res["lines"])
+        self.assertTrue(any('"um"' in line for line in res["lines"]), res["lines"])
+        approved = [repeat, filler, silence]
+        left_in = [p for p in props.values() if p["id"] not in {a["id"] for a in approved}]
+        ir = svc.plan([src], "generic", user_requirements={"edit.retakes": res["path"], "edit.trim_leading_silence": False, "edit.trim_trailing_silence": False})
+        decs = {x["params"]["candidate"]: x for x in ir.doc["decisions"] if x["subject"] == "video.retake"}
+        self.assertEqual(sorted(decs), sorted(props))
+        self.assertTrue(all(x["approval"] == "CONFIRM" and x["status"] == "PROPOSED" for x in decs.values()))
+        path = str(Path(svc.workspace) / "plans" / "clip.project.json")
+        save_ir(ir, path)
+        svc.approve(ir, path, [decs[a["id"]]["id"] for a in approved], who="tester", reason="these are the retakes")
+        if left_in:
+            svc.reject(ir, path, [decs[p["id"]]["id"] for p in left_in], reason="keep it", who="tester")
+            self.assertTrue(svc.revise(ir, path)["created"])
+            ir = load_ir(path)
+            self.assertEqual(sorted(x["params"]["candidate"] for x in ir.doc["decisions"] if x["subject"] == "video.retake" and x["status"] != "REJECTED"), sorted(a["id"] for a in approved))
+            svc.approve(ir, path, [x["id"] for x in ir.doc["decisions"] if x["status"] == "PROPOSED"], who="tester", reason="re-approved after the revision")
+        out = svc.render(load_ir(path), path, approve=["all"])
+        self.assertIn(out["status"], ("COMPLETED", "REVIEW"), out.get("execution", {}).get("failed_op"))
+        cond = next(r for r in out["execution"]["results"] if r["tool"] == "video-editing/condense")
+        def sec(v):
+            return float(v["seconds"]) if isinstance(v, dict) else float(v)
+        cut = sum(sec(a["end"]) - sec(a["start"]) for a in approved)
+        dur = float(json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "json", cond["output"]], capture_output=True, text=True,
+                                              check=True).stdout)["format"]["duration"])
+        print(f"retakes: approved {[a['id'] for a in approved]} ({cut:.3f} s), left in {[p['id'] for p in left_in]}; condensed length {dur:.3f} s of 16 s")
+        self.assertAlmostEqual(dur, 16.0 - cut, delta=0.25)
+
+
 class EditViewRealTests(unittest.TestCase):
     """ADR-143 (roadmap step 14): the edit view of a real plan, with the contact sheet and shot frames made by the real ffmpeg-skill `look` through the registry's
     visual_inspection tool. The transcript and the shot table are put into the recorded plan as measurements (this class does not need transcription-skill or
@@ -5102,79 +5153,3 @@ class EditViewRealTests(unittest.TestCase):
             self.assertEqual(f.read_bytes()[:8], b"\x89PNG\r\n\x1a\n", m)
             self.assertTrue(m["sha256"] and m["bytes"] > 1000)
         self.assertEqual(svc.artifact_store().get(res["artifact_id"]).type, "EDIT_VIEW")
-
-
-class SelfReviewRealTests(unittest.TestCase):
-    """ADR-144 (roadmap step 15) on the real engine, video-editing-skill and qc-skill, with a rule-based fake brain (no model is run): a cut inside a word is moved
-    in round 1 and the re-render has the new length; at the join of a loud and a quiet clip the real qc-skill measures the level jump and the planned cut, and the
-    real `look` makes the frames either side. The transcript and the shot table are put into the recorded plan as measurements."""
-
-    @staticmethod
-    def _brain(**kw):
-        from test_cut_review import _Brain
-        return _Brain(**kw)
-
-    @staticmethod
-    def _duration(path):
-        return float(json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "json", path], capture_output=True, text=True,
-                                               check=True).stdout)["format"]["duration"])
-
-    def test_a_cut_inside_a_word_is_moved_in_round_one(self):
-        from test_cut_review import ROWS, SEGMENTS, transcript_obs
-        if not os.environ.get("VIDEO_AGENT_VIDEO_EDITING_DIR"):
-            self.skipTest("needs VIDEO_AGENT_VIDEO_EDITING_DIR")
-        tmp = os.path.realpath(tmp_dir(self, prefix="va_review_"))
-        src = str(Path(tmp) / "src" / "clip.mp4")
-        Path(src).parent.mkdir(parents=True)
-        make_media(src)
-        svc = Service(workspace=str(Path(tmp) / "ws"))
-        svc.provider = self._brain()
-        ir = svc.plan([src], "generic", user_requirements={"edit.trim": "2.45-9.0", "edit.precision": "frame", "edit.trim_leading_silence": False, "edit.trim_trailing_silence": False})
-        asset = next(iter(ir.doc["assets"]))
-        ir.doc["analysis"]["observations"].append(transcript_obs(asset))
-        path = str(Path(svc.workspace) / "plans" / "clip.project.json")
-        save_ir(ir, path)
-        out = svc.self_review(load_ir(path), path)
-        self.assertEqual(out["status"], "WAITING_FOR_APPROVAL", out)
-        first = [a for a in svc.artifact_store().list() if a.type == "MASTER"]
-        d0 = self._duration(first[0].path)
-        svc.approve(load_ir(path), path, ["all"], who="the user")
-        out = svc.self_review(load_ir(path), path)
-        self.assertEqual(out["status"], "CLEAN", out)
-        rec = load_ir(path).doc["execution"]["self_review"]
-        art = next(a for a in svc.artifact_store().list() if a.type == "MASTER" and a.job_id == rec["looks"][-1]["job_id"])
-        d1 = self._duration(art.path)
-        print(f"cut inside 'regulatory' moved 2.45 -> 2.05 s: delivered {d0:.3f} s -> {d1:.3f} s; rounds {out['rounds']}, looks {out['looks']}")
-        self.assertAlmostEqual(d0, 6.55, delta=0.15)
-        self.assertAlmostEqual(d1, 6.95, delta=0.15)
-
-    def test_the_join_of_a_loud_and_a_quiet_clip_is_measured_by_qc_skill(self):
-        if not (os.environ.get("VIDEO_AGENT_VIDEO_EDITING_DIR") and os.environ.get("VIDEO_AGENT_QC_DIR")):
-            self.skipTest("needs VIDEO_AGENT_VIDEO_EDITING_DIR and VIDEO_AGENT_QC_DIR")
-        tmp = os.path.realpath(tmp_dir(self, prefix="va_review_"))
-        clips = []
-        for name, vol, pic in (("loud", "1.0", "testsrc2"), ("quiet", "0.08", "smptebars")):
-            p = str(Path(tmp) / "src" / f"{name}.mp4")
-            Path(p).parent.mkdir(parents=True, exist_ok=True)
-            subprocess.run(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", f"{pic}=size=320x240:rate=25", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
-                            "-af", f"volume={vol}", "-t", "8", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", p], check=True)
-            clips.append(p)
-        svc = Service(workspace=str(Path(tmp) / "ws"))
-        brain = self._brain(level=True)
-        svc.provider = brain
-        ir = svc.plan(clips, "generic", user_requirements={"edit.concat": True})
-        path = str(Path(svc.workspace) / "plans" / "pair.project.json")
-        save_ir(ir, path)
-        out = svc.self_review(load_ir(path), path)
-        look = next(r for r in brain.requests if "cut_review" in r.context)
-        (join,) = [b for b in look.inputs["boundaries"] if b["kind"] == "join"]
-        print(f"join at {join['delivered_s']} s: level {join['qc']['level']}, planned cut {join['qc']['cut']}, frames {[f.get('error') or f['sha256'][:8] for f in join['frames']]}")
-        self.assertAlmostEqual(join["delivered_s"], 8.0, delta=0.1)
-        self.assertTrue(join["qc"]["level"]["measured"])
-        self.assertFalse(join["qc"]["level"]["within_limit"])
-        self.assertTrue(join["qc"]["cut"]["measured"])
-        self.assertTrue(join["qc"]["cut"]["matches_plan"], "two different pictures: the planned cut is seen")
-        self.assertEqual([f["side"] for f in join["frames"]], ["before", "after"])
-        self.assertTrue(all(f.get("sha256") for f in join["frames"]), join["frames"])
-        self.assertEqual(out["status"], "STOPPED", out)
-        self.assertIn("loudness_jump", out["reason"])

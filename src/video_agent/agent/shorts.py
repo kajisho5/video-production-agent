@@ -18,7 +18,8 @@ Vocabulary, rules and arithmetic only, no execution and no AI call:
   `shorts.privacy` (default private; Reels only takes public, so it must be named).
 - **Rule `short_clips@1`** (`derive_clips`): at most `count` clips; each names segments first <= last inside the transcript; clips do not
   overlap and are in time order; the hook is 1..60 printable characters; the quote is 1..200 characters found word for word (spacing and case
-  folded) in the clip's own segments. A clip runs from its first segment's start less 0.15 s to its last segment's end plus 0.15 s, clamped to
+  folded) in the clip's own segments, as whole words (it neither starts nor ends inside a word; in a script written without spaces, such as
+  Japanese or Chinese, any run of characters). A clip runs from its first segment's start less 0.15 s to its last segment's end plus 0.15 s, clamped to
   the source, and lasts min..max seconds. A set that breaks the rule is refused (a KEEP decision with the reason), never corrected.
 - **Not planned** (BLOCK with the reason): more than one input, the audio production path, an input without a picture.
 - **Reframe**: the clip is filled to 9:16 from the centre (video-editing FILL). Following the speaker (detection-skill's reframe path) needs an
@@ -99,10 +100,13 @@ def requested(user_requirements: Dict[str, Any]) -> bool:
     return COUNT_KEY in (user_requirements or {})
 
 
-def check_keys(user_requirements: Dict[str, Any]) -> None:
+def check_keys(user_requirements: Dict[str, Any], base: Optional[Dict[str, Any]] = None) -> None:
+    """The `--set` gate. `base` (a revision): the values the plan already has; the new shorts.* keys are checked together with them, so a
+    new length limit goes with the count the plan already has (a new plan still needs the count)."""
     given = {k: v for k, v in (user_requirements or {}).items() if k.startswith(PREFIX)}
     if given:
-        parse_shorts_requirements({k: Requirement(key=k, value=v, provenance="USER", source="cli") for k, v in given.items()})
+        effective = {**{k: v for k, v in (base or {}).items() if k.startswith(PREFIX)}, **given}
+        parse_shorts_requirements({k: Requirement(key=k, value=v, provenance="USER", source="cli") for k, v in effective.items()})
 
 
 # ---- the AI's context ----------------------------------------------------------------------------------------------------
@@ -135,6 +139,57 @@ def ai_context(analysis: Any, req: Dict[str, Any]) -> Dict[str, Any]:
 # ---- the rule ------------------------------------------------------------------------------------------------------------
 def _fold(text: str) -> str:
     return " ".join(unicodedata.normalize("NFKC", text).lower().split())
+
+
+# scripts written without spaces between words: a quote there may start or end at any character
+_UNSPACED_SCRIPTS = ("CJK", "HIRAGANA", "KATAKANA", "HALFWIDTH KATAKANA", "IDEOGRAPHIC", "THAI", "LAO", "KHMER", "MYANMAR", "TIBETAN")
+_APOSTROPHES = "'\u2019"
+
+
+def _word_char(c: str) -> bool:
+    """A letter or digit, or a combining mark (a vowel sign or an accent belongs to the letter before it: `ि` in `किताब`)."""
+    return c.isalnum() or unicodedata.category(c).startswith("M")
+
+
+def _spaced_letter(c: str) -> bool:
+    """A word character of a script that separates its words with spaces (Latin, Cyrillic, Greek, Devanagari, Hangul, digits, ...)."""
+    return _word_char(c) and not unicodedata.name(c, "").startswith(_UNSPACED_SCRIPTS)
+
+
+def _at(said: str, i: int) -> str:
+    return said[i] if 0 <= i < len(said) else ""
+
+
+def _inside_word(said: str, i: int, step: int) -> bool:
+    """Whether said[i] (the character just outside the quote, looking away from it by `step`) continues a word: a word character, or an
+    apostrophe followed by one (`can` in `can't`)."""
+    c = _at(said, i)
+    if not c:
+        return False
+    if c in _APOSTROPHES:
+        n = _at(said, i + step)
+        return bool(n) and _word_char(n)
+    return _word_char(c)
+
+
+def _edge_ok(quote_edge: str, said: str, i: int, step: int) -> bool:
+    """One end of the quote: `quote_edge` is its first (step -1) or last (step 1) character, said[i] the character just outside it."""
+    if quote_edge in _APOSTROPHES:   # `we can'` of `we can't`, `'t ship`: an apostrophe at the edge with a word character just outside
+        c = _at(said, i)
+        return not (c and _word_char(c))
+    return not (_spaced_letter(quote_edge) and _inside_word(said, i, step))
+
+
+def _quoted(quote: str, said: str) -> bool:
+    """The (folded) quote occurs in the (folded) text as whole words: where its first or last character belongs to a word of a spaced script,
+    the text does not continue that word (`we can` is not a quote of `we cannot ship`). In a script without spaces any substring is words."""
+    start = said.find(quote)
+    while start >= 0:
+        end = start + len(quote)
+        if _edge_ok(quote[0], said, start - 1, -1) and _edge_ok(quote[-1], said, end, 1):
+            return True
+        start = said.find(quote, start + 1)
+    return False
 
 
 def _printable(v: Any, what: str, limit: int, n: int) -> str:
@@ -171,8 +226,8 @@ def derive_clips(params: Any, segments: List[Dict[str, Any]], duration: float, r
         hook = _printable(c["hook"], "hook", MAX_HOOK, n)
         quote = _printable(c["quote"], "quote", MAX_QUOTE, n)
         said = " ".join(s["text"] for s in segments[a:b + 1])
-        if _fold(quote) not in _fold(said):
-            raise ClipError(f"clip {n}: the quote {quote!r} is not words of segments {a}..{b}")
+        if not _quoted(_fold(quote), _fold(said)):
+            raise ClipError(f"clip {n}: the quote {quote!r} is not whole words of segments {a}..{b}")
         start = round(max(0.0, float(segments[a]["start"]) - HANDLE), 3)
         end = round(min(float(duration), float(segments[b]["end"]) + HANDLE), 3)
         if out and start < out[-1]["end"] - 1e-9:

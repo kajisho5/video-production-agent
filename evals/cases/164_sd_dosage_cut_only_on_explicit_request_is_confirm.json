@@ -1,0 +1,36 @@
+{
+ "name": "sd_dosage_cut_only_on_explicit_request_is_confirm",
+ "profile": "youtube",
+ "requirements": {
+  "edit.semantic_delete": true,
+  "edit.semantic_delete.explicit": "dose is five mg"
+ },
+ "semantic": {
+  "cuts": [
+   {
+    "words": [
+     3,
+     7
+    ],
+    "kind": "flubbed",
+    "quote": "dose is five mg daily"
+   }
+  ]
+ },
+ "expect": {
+  "cuts": [
+   [
+    "flubbed",
+    "CONFIRM",
+    "PROPOSED",
+    "dose is five mg daily"
+   ]
+  ],
+  "protected": [
+   [
+    "number",
+    "five mg"
+   ]
+  ]
+ }
+}
