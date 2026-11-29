@@ -249,6 +249,90 @@ def _faces_case(case: dict) -> dict:
     return {"case": case["name"], "ok": not failures, "failures": failures}
 
 
+def _semantic_case(case: dict) -> dict:
+    """ADR-142: `edit.semantic_delete` → the AI's cuts (a fake provider names word ranges, a kind and the words it means) → one `words.cut` decision per cut
+    with its quote, the protected words measured by the agent and the approval policy applied; or a KEEP that says why a cut was refused. Nothing is decoded."""
+    import os
+    from pipeline_harness import clear_modes, fake_media, pipeline_service
+    from test_semantic_delete import ROWS, SEGMENTS, _Cuts
+    from video_agent.agent.semantic_delete import check_semantic_cuts
+    sc = case["semantic"]
+    clear_modes()
+    tmp = os.path.realpath(tempfile.mkdtemp())
+    exp, failures = case["expect"], []
+    svc = pipeline_service(tmp)
+    svc.provider = _Cuts(sc["cuts"])
+    media = fake_media(tmp, "talk.mp4", duration=14.0, segments=SEGMENTS, words=[list(r) for r in ROWS], silences=[[0.0, 0.4], [13.6, None]])
+    ir = svc.plan([media], case.get("profile", "youtube"), user_requirements=case.get("requirements") or {}, params={"language": "en"})
+    d = ir.doc
+    cuts = [x for x in d["decisions"] if x["subject"] == "words.cut" and x["type"] == "TRANSFORM"]
+    keeps = [x for x in d["decisions"] if x["subject"] == "words.cut" and x["type"] == "KEEP"]
+    got = [[c["params"]["semantic"]["kind"], c["approval"], c["status"], c["params"]["semantic"]["quote"]] for c in cuts]
+    if "cuts" in exp and got != exp["cuts"]:
+        failures.append(f"cuts {got} != {exp['cuts']}")
+    for want in exp.get("keeps_contain") or []:
+        if not any(want in k["reason"] for k in keeps):
+            failures.append(f"no refusal says {want!r}: {[k['reason'][:160] for k in keeps]}")
+    if "nothing_cut" in exp and bool(cuts) == exp["nothing_cut"]:
+        failures.append(f"cuts made {len(cuts)} although nothing_cut is {exp['nothing_cut']}")
+    for want in exp.get("evidence_has") or []:
+        if not all(any(e.startswith(want) for e in c["evidence"]) for c in cuts):
+            failures.append(f"a cut's evidence lacks {want}*")
+    for want in exp.get("protected") or []:
+        found = [p_ for x in cuts + keeps for p_ in (x["params"].get("semantic") or {}).get("protected") or x["params"].get("protected") or []]
+        if not any(p_["kind"] == want[0] and p_["text"] == want[1] for p_ in found):
+            failures.append(f"no protected span {want}: {found}")
+    if exp.get("removed") is not None:
+        trim = [r for s_ in d["plan"]["steps"] if s_["id"].startswith("step_trim_") for r in s_["params"].get("removed") or []]
+        for r in exp["removed"]:
+            if r not in trim:
+                failures.append(f"{r} is not removed by the trim: {trim}")
+    errs = svc.validate(ir).errors
+    if d["plan"]["status"] != "BLOCKED" and errs:
+        failures.append(f"IR invalid: {errs}")
+    failures += [f"semantic check: {e}" for e in check_semantic_cuts(d)]
+    if exp.get("plan_status") and d["plan"]["status"] != exp["plan_status"]:
+        failures.append(f"plan status {d['plan']['status']} != {exp['plan_status']}")
+    return {"case": case["name"], "ok": not failures, "failures": failures}
+
+
+def _view_case(case: dict) -> dict:
+    """ADR-143: the edit view of a 30-minute talk (hundreds of KB of transcript, a shot table, speech regions) is at most 12 KB with provenance, keeps the
+    repeated sentences and the figures whole, plans its images, and a brain reading it names the same repeated sentences as one reading the full transcript."""
+    from test_edit_view import REPEATS, analysis_of, repeat_cuts, rows_of
+    from video_agent.agent import edit_view as ev
+    vc = case["view"]
+    an, segments = analysis_of(minutes=int(vc.get("minutes", 30)))
+    exp, failures = case["expect"], []
+    view = ev.build_view(an, vc.get("params") or {})
+    raw = len(json.dumps(segments, ensure_ascii=False).encode("utf-8"))
+    if view["bytes"] > exp["max_bytes"]:
+        failures.append(f"the view is {view['bytes']} bytes, over {exp['max_bytes']}")
+    if raw < exp.get("raw_at_least", 0):
+        failures.append(f"the fixture's transcript is only {raw} bytes")
+    first = 0
+    full_rows = []
+    for s in segments:
+        k = len(s["words"])
+        full_rows.append((first, first + k - 1, s["text"]))
+        first += k
+    shown = [(r[0], r[1], r[3]) for r in rows_of(view) if r[3] is not None]
+    want, got = repeat_cuts(full_rows), repeat_cuts(shown)
+    if want != got or len(want) != len(REPEATS):
+        failures.append(f"cuts from the view {got} != cuts from the full transcript {want}")
+    errs = ev.check_view(view, [o.id for o in an.observations])
+    if errs:
+        failures.append(f"view invalid: {errs}")
+    if json.dumps(ev.build_view(an, vc.get("params") or {}), sort_keys=True) != json.dumps(view, sort_keys=True):
+        failures.append("the view is not deterministic")
+    kinds = sorted({o["kind"] for o in view["provenance"]["observations"]})
+    if kinds != exp.get("provenance_kinds", kinds):
+        failures.append(f"provenance kinds {kinds} != {exp['provenance_kinds']}")
+    if len(view["assets"][0].get("images") or []) < exp.get("images_planned_at_least", 0):
+        failures.append("fewer images planned than expected")
+    return {"case": case["name"], "ok": not failures, "failures": failures}
+
+
 def _offload_case(case: dict) -> dict:
     """ADR-066: a card folder → an offload plan that copies nothing and waits for a CONFIRM, then (approved) ingest-skill's copy to the
     named destinations through the fake `ingest` process, and the copy's inventory as new assets with OBSERVED observations; or, when
@@ -436,6 +520,10 @@ def run_case(case: dict) -> dict:
             return {"case": case["name"], "ok": not failures, "failures": failures}
     if case.get("offload") is not None:   # ADR-066: a card offload is its own plan (no media file input)
         return _offload_case(case)
+    if case.get("semantic") is not None:   # ADR-142: semantic deletion through a fake AI provider
+        return _semantic_case(case)
+    if case.get("view") is not None:   # ADR-143: the edit view of a long talk
+        return _view_case(case)
     if case.get("faces") is not None:   # ADR-090: face tracks through the fake detection-skill, blurred after approval
         return _faces_case(case)
     if case.get("speakers") is not None:   # ADR-086: speaker turns through the fake diarization-skill

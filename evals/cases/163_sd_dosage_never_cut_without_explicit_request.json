@@ -1,0 +1,31 @@
+{
+ "name": "sd_dosage_never_cut_without_explicit_request",
+ "profile": "youtube",
+ "requirements": {
+  "edit.semantic_delete": true
+ },
+ "semantic": {
+  "cuts": [
+   {
+    "words": [
+     3,
+     7
+    ],
+    "kind": "flubbed",
+    "quote": "dose is five mg daily"
+   }
+  ]
+ },
+ "expect": {
+  "nothing_cut": true,
+  "keeps_contain": [
+   "never cut without an explicit request"
+  ],
+  "protected": [
+   [
+    "number",
+    "five mg"
+   ]
+  ]
+ }
+}
