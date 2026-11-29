@@ -6,7 +6,7 @@ is a self-describing fake media file (tests/pipeline_harness.py) as long as the 
 Controlled via:
 
   FAKE_RF_READY: all (default) | nonode
-  FAKE_RF_MODE: ok | fail:<kind> | unverified | elsewhere
+  FAKE_RF_MODE: ok | fail:<kind> | unverified | elsewhere | layers_short (a layer with one frame less) | layers_flat (a layer without an alpha plane)
   FAKE_RF_CALLS: a file every invocation's argv is appended to (one JSON list per line, the script name first). Test double only."""
 from __future__ import annotations
 
@@ -81,7 +81,24 @@ def main(argv):
         render = out_dir / f"{Path(src).stem}_{o['comp']}.mp4"
         render.write_bytes(json.dumps({"fake": True, "duration": meta.get("duration", 10.0), "lufs": meta.get("lufs", -11.0), "remotion": o["comp"]}).encode())
         shown = str(render) + (".elsewhere.mp4" if MODE == "elsewhere" else "")
-        emit({"status": "completed", "dry_run": False, "output": shown, "timeline": str(out_dir / f"{Path(src).stem}.timeline.json"), "render": shown,
+        layers = None
+        if o.get("layers"):   # ADR-175: `--layers`: one self-describing fake ProRes 4444 layer per graphic group and the layers@1 manifest beside the render (v0.19.0 shape)
+            stem = out_dir / f"{Path(src).stem}_{o['comp']}"
+            ldir = Path(str(stem) + ".layers")
+            ldir.mkdir(parents=True, exist_ok=True)
+            frames = int(round(float(meta.get("duration", 10.0)) * 30))
+            rows = []
+            for k, g in enumerate(["titles"] if o["comp"] == "Titled" else ["captions", "lower_thirds"]):
+                f = ldir / f"{k:02d}_{g}.mov"
+                f.write_bytes(json.dumps({"fake": True, "duration": frames / 30, "codec": "prores", "pix_fmt": "yuva444p12le"}).encode())
+                n = frames - 1 if (MODE == "layers_short" and k == 1) else frames
+                rows.append({"group": g, "order": k, "file": str(f), "position": {"x": 0, "y": 0, "width": 1920, "height": 1080}, "times": [{"start": 0.0, "end": 1.0, "from_frame": 0, "end_frame": 30}],
+                             "codec": "prores 4444", "pix_fmt": "yuv420p" if MODE == "layers_flat" else "yuva444p12le", "frames": n})
+            man = Path(str(stem) + ".layers.json")
+            man.write_text(json.dumps({"schema": "remotion-ffmpeg-skill/layers@1", "composition": o["comp"], "composite": str(render), "fps": 30.0, "width": 1920, "height": 1080,
+                                       "frames": frames, "duration": frames / 30, "base": {"source": src, "background": None, "fit": "contain"}, "layers": rows}), encoding="utf-8")
+            layers = {"manifest": str(man), "files": [r["file"] for r in rows]}
+        emit({"status": "completed", "dry_run": False, "output": shown, "timeline": str(out_dir / f"{Path(src).stem}.timeline.json"), "render": shown, "layers": layers,
               "deliverable": None, "look": str(out_dir / "sheet.png"), "verified": MODE != "unverified", "warnings": [],
               "steps": [{"step": "measure", "status": "completed", "output": "t.json", "command": "analyze.py"}, {"step": "draw", "status": "completed", "output": str(render), "command": "render.py"}]})
         return 0

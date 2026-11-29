@@ -25,6 +25,7 @@ ASSET_TYPES = ("CAMERA", "AUDIO", "SLIDE", "SCREEN_CAPTURE", "MUSIC", "BGM", "LO
 ARTIFACT_TYPES = ("MASTER", "WEB", "YOUTUBE", "SOCIAL", "ARCHIVE", "CAPTIONS", "THUMBNAIL", "TIMELINE", "REPORT", "INTERMEDIATE",
                   "PRODUCTION_RECEIPT",   # docs/SPEC.md §6 (ADR-040): the once-per-completed-execution roll-up, audit/receipt.py
                   "THUMBNAIL_LAYERS",     # ADR-104: a thumbnail's layers manifest (thumbnail-skill/layers@1) beside its layer PNGs
+                  "NLE_LAYERS",           # ADR-175: the manifest (remotion-ffmpeg-skill/layers@1) of the alpha layer files `nle-layers` writes beside the composite
                   "EDIT_VIEW")            # ADR-143: the compact view of a job the brain reads (edit-view@1), beside the contact sheets made for it
 ARTIFACT_STAGES = ("working", "candidate", "approved", "final", "archive")
 

@@ -23,7 +23,7 @@ import os
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from ..models import Requirement
-from ..tools.remotion.adapter import COMPOSITIONS, CUTTING_COMPOSITIONS, PACKAGE_ID
+from ..tools.remotion.adapter import COMPOSITIONS, CUTTING_COMPOSITIONS, LAYERS_SCHEMA, PACKAGE_ID
 from .editing import EditRequirementError
 
 PREFIX = "remotion."
@@ -31,7 +31,8 @@ SWITCH = "remotion.comp"
 SUBJECT = "video.measured_motion"
 SKILL = "measured_motion"
 FILE_KEYS = ("captions", "options", "font_file")
-BOOL_KEYS = ("beats", "conform", "fast")
+BOOL_KEYS = ("beats", "conform", "fast", "layers")
+LAYER_COMPOSITIONS = ("Captioned", "Karaoke", "Titled")   # ADR-175: the compositions of the agent's list that `--layers` can split (Emphasis / KineticType are not in the agent's list)
 REQUIREMENT_KEYS = (SWITCH, "remotion.project") + tuple(PREFIX + k for k in FILE_KEYS + BOOL_KEYS)
 APPROVAL_KEY = ("video.measured_motion.approval", "CONFIRM")
 PARAMS = ("comp", "project") + FILE_KEYS + BOOL_KEYS
@@ -60,6 +61,9 @@ def parse_remotion_requirements(values: Dict[str, Any]) -> Optional[Dict[str, An
     if comp not in COMPOSITIONS:
         raise EditRequirementError(f"{SWITCH} must be one of {', '.join(COMPOSITIONS)}, got {comp!r}")
     out: Dict[str, Any] = {"comp": comp}
+    if _on(given.get(PREFIX + "layers")) and comp not in LAYER_COMPOSITIONS:
+        raise EditRequirementError(f"{PREFIX}layers: the Remotion Skill's --layers writes the graphic groups of {', '.join(LAYER_COMPOSITIONS)} (and Emphasis / KineticType, "
+                                   f"which this agent does not plan); {comp} has none to split")
     proj = given.get("remotion.project")
     if not isinstance(proj, str) or not os.path.isfile(os.path.join(proj, "package.json")):
         raise EditRequirementError(f"remotion.project must name a Remotion project made by {PACKAGE_ID}'s init.py (a folder with package.json); "
@@ -81,6 +85,10 @@ def parse_remotion_requirements(values: Dict[str, Any]) -> Optional[Dict[str, An
     return out
 
 
+def _on(v: Any) -> bool:
+    return (v.strip().lower() if isinstance(v, str) else v) in _ON
+
+
 def check_remotion_keys(user_requirements: Dict[str, Any]) -> None:
     parse_remotion_requirements(user_requirements)
 
@@ -95,6 +103,8 @@ def decide_remotion(eng: Any, m: Dict[str, Requirement], subjects: List[Tuple[st
         return
     installed = os.path.isfile(os.path.join(p["project"], "node_modules", "remotion", "package.json"))   # the file the Skill's doctor reads
     words = ", ".join(f"{k} {os.path.basename(str(v)) if k in FILE_KEYS + ('project',) else v}" for k, v in p.items() if k != "comp")
+    if p.get("layers"):   # ADR-175
+        words += " (one alpha ProRes 4444 file per graphic group and a layers@1 manifest beside the composite, for an editor)"
     for subject, sources in subjects:
         src = [a for a in analysis.assets if a.id in sources]
         ev = [r.id for r in reqs] + probe_ids_of(sources)

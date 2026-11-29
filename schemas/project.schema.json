@@ -2447,6 +2447,9 @@
     "fast": {
      "type": "boolean"
     },
+    "layers": {
+     "type": "boolean"
+    },
     "precision": {
      "enum": [
       "frame",

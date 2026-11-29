@@ -23,8 +23,8 @@ STEP_PARAMETERS = {"silence_cleanup": ("asset", "keep", "removed", "accurate"),
                    # ADR-099: the trim on video-editing-skill with the requested precision / segment cache, or CONDENSE of the approved proposals
                    "video_cut": ("asset", "keep", "removed", "accurate", "precision", "segment_cache"),
                    "video_condense": ("asset", "keep", "removed", "accurate", "condense"),
-                   "video_punch_in": ("asset", "start", "end", "scale", "subject"), "loudness_normalization": ("asset", "target_lufs", "true_peak"),
-                   "delivery_export": ("preset", "target", "alpha_mode"), "delivery_check": ("platform", "target"),   # ADR-162: the alpha presets state how the colour is stored
+                   "video_punch_in": ("asset", "start", "end", "scale", "subject"), "loudness_normalization": ("asset", "target_lufs", "true_peak", "target"),   # ADR-176: a loudness version of the delivery preset names its target
+                   "delivery_export": ("preset", "target", "alpha_mode"), "delivery_check": ("platform", "target", "target_lufs", "true_peak"),   # ADR-162: the alpha presets state how the colour is stored
                    # editing operations (ADR-029): the IR parameter allowlist of each operation plus the subject / references
                    "video_concat": ("asset", "inputs", "transition", "width", "height", "fps", "mode", "pad_color", "stinger"),
                    "camera_switch": ("asset", "inputs", "switch", "audio", "fix_drift"),
@@ -85,7 +85,7 @@ STEP_PARAMETERS = {"silence_cleanup": ("asset", "keep", "removed", "accurate"),
                    # ADR-095: the document artifacts-skill verifies (by name; the path is in qa.documents)
                    "document_verify": ("document", "name", "preset"),
                    # ADR-152: with no source media the same skill draws the copy from nothing (`blank`: the length, the frame size, the style, the cue count)
-                   "measured_motion": ("asset", "comp", "project", "captions", "options", "font_file", "beats", "conform", "fast", "engine", "duration", "aspect", "width", "height", "size",
+                   "measured_motion": ("asset", "comp", "project", "captions", "options", "font_file", "beats", "conform", "fast", "layers", "engine", "duration", "aspect", "width", "height", "size",
                                        "style", "codec", "loop", "alpha", "cards", "music", "music_seconds", "expected"),
                    # ADR-114: the motion.layer clip hyperframes-skill renders (template + values, or the user's scene request by name; segments; ProRes)
                    "html_scene_layer": ("asset", "codec", "template", "values", "font", "request", "segments", "workers"),
