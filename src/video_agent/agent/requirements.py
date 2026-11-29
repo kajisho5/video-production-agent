@@ -63,6 +63,10 @@ def extract_requirements(request: Request, profile: Profile, rules: RuleSet) -> 
         for key, add in (ents.get("requirements") or {}).items():
             if key not in taken:
                 reqs.append(Requirement(key=key, value=add["value"], provenance="PREFERENCE", source=f"entities:{add.get('entity') or ''}"))
+    # ADR-144: the cut points the self-review moved (round by round): an AI judgement the agent's own measurement confirmed, never the user's word
+    rv = args.get("review") or {}
+    if rv.get("nudges"):
+        reqs.append(Requirement(key="review.cut_nudges", value=[dict(n) for n in rv["nudges"]], provenance="AI_GENERATED", source=f"self-review:{rv.get('rounds', '')}"))
     # keyword pass on the raw text (only unambiguous phrases)
     seen = {r.key for r in reqs}
     for rx, key, value in KEYWORDS:

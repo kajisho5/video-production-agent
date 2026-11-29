@@ -418,6 +418,163 @@ class Service:
                 "images_made": len([m for m in made if "file" in m]), "images_failed": [{"id": m["id"], "error": m["error"]} for m in made if "error" in m],
                 "view": view}
 
+    def self_review(self, ir: ProjectIR, ir_path: str, rounds: Optional[int] = None, level_limit: Optional[float] = None, ai_recommendations: Optional[List[Dict[str, Any]]] = None,
+                    ai_model: str = "host-chat", timeout: Optional[float] = None, who: Optional[str] = None, images: bool = True) -> Dict[str, Any]:
+        """ADR-144: look at every cut of the render, let the brain judge each one, move the cuts it rejects through a plan revision, render again; at most three
+        rounds. Continues from the record in `execution.self_review`, so each call goes as far as it can without a person: it stops at WAITING_FOR_APPROVAL
+        (the moved cut points are CONFIRM decisions: approve them, then call again), at WAITING_FOR_AI (the chat model answers the brief it returns:
+        pass its answer as `ai_recommendations`), or at a final status: CLEAN (nothing rejected: zero revisions for a clean edit), STOPPED (what stays rejected,
+        and why, is listed: nothing the agent can change, or still rejected after the last round), NOT_JUDGED (no AI provider), NOT_REVIEWABLE (no boundary)."""
+        from .agent import cut_review as cr
+        from .agent import cut_review_run as crr
+        from .providers.host import HostProvider
+        who = who or "self-review"
+        rec = ir.doc["execution"].get("self_review")
+        if rec is None:
+            rec = {"rule": cr.RULE_VERSION, "max_rounds": min(cr.MAX_ROUNDS, max(0, int(rounds if rounds is not None else cr.MAX_ROUNDS))), "level_limit_db": float(level_limit if level_limit is not None else cr.LEVEL_LIMIT_DEFAULT),
+                   "looks": [], "rounds": [], "status": "OPEN"}
+        elif rounds is not None or level_limit is not None:
+            raise ValueError("this review is under way: its rounds and limit are fixed (they were recorded with its first look)")
+        if ir.doc["project"].get("kind") == offload_task.PROJECT_KIND:
+            raise ValueError("an offload plan has no cuts to review")
+        provider = HostProvider(recommendations=ai_recommendations, model=ai_model) if ai_recommendations is not None else self.provider
+        steps: List[str] = []
+
+        def finish(status: str, reason: str = "", **extra: Any) -> Dict[str, Any]:
+            rec["status"] = status
+            ir.doc["execution"]["self_review"] = rec
+            save_ir(ir, ir_path)
+            last = rec["looks"][-1] if rec["looks"] else None
+            return {"status": status, "reason": reason, "plan_version": ir.version, "looks": len(rec["looks"]), "rounds": len(rec["rounds"]), "max_rounds": rec["max_rounds"],
+                    "still_rejected": [b for b in (last or {}).get("boundaries") or [] if b.get("verdict") == "reject"] if status in ("STOPPED", "WAITING_FOR_APPROVAL") else [],
+                    "lines": cr.summarise(rec["looks"], status), "steps": steps, **extra}
+
+        for _ in range(2 * cr.MAX_ROUNDS + 4):
+            last = rec["looks"][-1] if rec["looks"] else None
+            if last is not None and last["plan_version"] == ir.version and last.get("pending_ai") and ai_recommendations is not None:
+                # the chat model has answered the brief of the look made for this version: read it, look at nothing again
+                req = last.pop("request_cache", None)
+                verdicts, dropped = cr.parse_verdicts({"recommendations": ai_recommendations}, [b["id"] for b in last["boundaries"]])
+                for b in last["boundaries"]:
+                    if b["id"] in verdicts:
+                        b.update(verdicts[b["id"]])
+                last.update({"pending_ai": False, "dropped": dropped, "ai": {"provider": "host", "model": ai_model}})
+                steps.append(f"the chat model's answer was read: {len(verdicts)} verdict(s)")
+                ai_recommendations = None
+            elif last is None or last["plan_version"] != ir.version:
+                pending = ir.pending_confirmations()
+                if pending:
+                    return finish("WAITING_FOR_APPROVAL", "approve the moved cut points (and the plan), then call again", pending=[d["id"] for d in pending])
+                out = self.render(ir, ir_path, who=who, timeout=timeout, resume="last" if rec["looks"] else None)
+                steps.append(f"rendered plan v{ir.version}: {out['status']}")
+                if out["status"] == "WAITING_FOR_APPROVAL":
+                    return finish("WAITING_FOR_APPROVAL", "approve the plan (v2 and later need their own approval), then call again", pending=list(out.get("pending") or []))
+                if out["status"] != "COMPLETED":
+                    return finish("RENDER_" + out["status"], f"the render of plan v{ir.version} did not complete", render={k: out.get(k) for k in ("status", "error", "blocked", "pending", "rejected") if out.get(k)})
+                last = self._cut_look(ir, ir_path, out, rec, provider, images, timeout)
+                rec["looks"].append(last)
+                ir.doc["execution"]["self_review"] = rec
+                save_ir(ir, ir_path)
+                steps.append(f"looked at {len(last['boundaries'])} cut(s) of the delivered file ({len(last['not_reviewed'])} not reviewed)")
+                if not last["boundaries"]:
+                    return finish("NOT_REVIEWABLE", "no cut of this plan can be looked at: " + "; ".join(x["why"] for x in last["not_reviewed"][:3]))
+            last = rec["looks"][-1]
+            if last.get("pending_ai"):
+                return finish("WAITING_FOR_AI", "the chat model answers this brief (intent cut_review, one recommendation per boundary); pass its answer as ai_recommendations", brief=last.get("brief"))
+            if last.get("ai_error") or (not last.get("ai") and not any(b.get("verdict") for b in last["boundaries"])):
+                return finish("NOT_JUDGED", last.get("ai_error") or "no AI provider is configured: the facts and frames are recorded, nothing was judged")
+            rejected = [b for b in last["boundaries"] if b.get("verdict") == "reject"]
+            if not rejected:
+                return finish("CLEAN", "no boundary is rejected" + (f" (after {len(rec['rounds'])} round(s))" if rec["rounds"] else ": no revision was needed"))
+            bmap = {b["id"]: b for b in cr.boundaries(ir.doc)[0]}
+            nudges, unfixable = cr.plan_nudges([{"boundary": bmap[b["id"]], "fault": b["fault"], "reason": b.get("reason")} for b in rejected if b["id"] in bmap], ir.doc["analysis"]["observations"],
+                                               cr.tried_positions([n for r in rec["rounds"] for n in r["nudges"]]),   # every position any round put a point at
+                                               {aid: float(((a.get("technical") or {}).get("duration")) or 0.0) for aid, a in ir.doc["assets"].items()}, len(rec["rounds"]) + 1)
+            for u in unfixable:
+                b = next(x for x in last["boundaries"] if x["id"] == u["boundary"])
+                b["stays"] = u["why"]
+            if len(rec["rounds"]) >= rec["max_rounds"]:
+                return finish("STOPPED", f"still rejected after round {len(rec['rounds'])}: " + "; ".join(f"{b['id']} {b['fault']}" + (f" ({b['stays']})" if b.get("stays") else "") for b in rejected))
+            if not nudges:
+                return finish("STOPPED", "nothing rejected is something the agent can change: " + "; ".join(f"{u['boundary']} {u['fault']}: {u['why']}" for u in unfixable))
+            for nu in nudges:
+                b = next(x for x in last["boundaries"] if x["id"] == nu["boundary"])
+                b.setdefault("fix", f"{nu['role']} point {nu['from']:.3f}s -> {nu['to']:.3f}s ({nu['kind']})")
+            old_nudges = ((ir.doc["request"].get("args") or {}).get("review") or {}).get("nudges") or []
+            fb = f"self-review round {len(rec['rounds']) + 1}: " + "; ".join(f"{b['id']} {b['fault']}: {b.get('reason') or '-'}" for b in rejected)[:900]
+            res = self.revise(ir, ir_path, feedback=fb, who=who, review_nudges=cr.merge_nudges(old_nudges, nudges))
+            if not res.get("created"):
+                return finish("STOPPED", "the revision with the moved cut points changed nothing in the plan: " + str(res.get("reason") or ""))
+            rec["rounds"].append({"round": len(rec["rounds"]) + 1, "from_version": last["plan_version"], "to_version": res["version"], "nudges": nudges, "unfixable": unfixable, "feedback": fb[:300]})
+            steps.append(f"round {len(rec['rounds'])}: {len(nudges)} cut point(s) moved in plan v{res['version']} (waiting for approval)")
+            ir.doc["execution"]["self_review"] = rec
+            save_ir(ir, ir_path)
+        return finish("STOPPED", "the review did not settle")
+
+    def _cut_look(self, ir: ProjectIR, ir_path: str, out: Dict[str, Any], rec: Dict[str, Any], provider: Any, images: bool, timeout: Optional[float]) -> Dict[str, Any]:
+        """One look at a render: the boundaries of its plan on the delivered file, their facts, frames and qc checks, and the brain's verdicts (or its brief)."""
+        from .agent import cut_review as cr
+        from .agent import cut_review_run as crr
+        from .agent.edit_view import EditViewError
+        d = ir.doc
+        bds, skipped = cr.boundaries(d)
+        paths = crr.deliverables(d, out.get("artifacts") or [])
+        look_no = len(rec["looks"])
+        router = self.adapter([])
+        caps = self.caps.resolve()
+        explicit, default = self._providers((d["request"].get("args") or {}).get("requirements"))
+        tools = self.registry.resolve_tools(caps, router.supports, explicit=explicit, default=default)
+        folder = Path(self.workspace) / "reviews" / d["project"]["id"] / f"look{look_no}"
+        by_subject: Dict[str, List[Dict[str, Any]]] = {}
+        for b in bds:
+            by_subject.setdefault(b["subject"], []).append(b)
+        frames: Dict[str, List[Dict[str, Any]]] = {}
+        qc: Dict[str, Dict[str, Any]] = {}
+        for subject, bs in by_subject.items():
+            path = paths.get(subject)
+            if path is None:
+                skipped.append({"subject": subject, "why": "no delivered video of this subject was found among the render's artifacts"})
+                bs[:] = []
+                continue
+            if images:
+                frames.update(crr.take_frames(router, Executor, tools.get("visual_inspection"), self.workspace, folder, path, bs, timeout))
+            qc.update(crr.qc_checks(router, tools, path, bs, rec["level_limit_db"]))
+        bds = [b for b in bds if b["subject"] in paths]
+        obs = d["analysis"]["observations"]
+        rows: List[Dict[str, Any]] = []
+        for b in bds:
+            f = cr.facts(b, obs)
+            f["frames"] = [{k: v for k, v in fr.items()} for fr in frames.get(b["id"], [])]
+            f["qc"] = qc.get(b["id"]) or {"level": None, "cut": None}
+            rows.append(f)
+        view = d["analysis"].get("edit_view")
+        if view is None:
+            try:
+                view = edit_view_task.build_view(AnalysisResult.from_ir(d), {})
+            except EditViewError:
+                view = None
+        look: Dict[str, Any] = {"look": look_no, "plan_version": ir.version, "job_id": (out.get("job") or {}).get("id"), "boundaries": rows, "not_reviewed": skipped, "view_id": (view or {}).get("id"),
+                                "ai": None}
+        if not rows:
+            return look
+        self._ai_calls = list(d["provenance"].get("ai_calls") or [])
+        req = crr.build_request(look_no, rows, skipped, view, rec["level_limit_db"])
+        if provider is None or not provider.available():
+            look["ai_error"] = "no AI provider is configured"
+        elif getattr(provider, "name", "") == "host" and getattr(provider, "recommendations", None) is None:
+            look.update({"pending_ai": True, "brief": {"task_type": req.task_type, "result_shape": req.schema, "inputs": req.inputs, "context": req.context,
+                                                       "next": "answer with one cut_review recommendation per boundary, then call self_review again with ai_recommendations"}})
+        else:
+            ans = crr.ask_brain(provider, self._ai_calls, req, [b["id"] for b in rows], budget=cr.MAX_ROUNDS + 1)
+            d["provenance"]["ai_calls"] = list(self._ai_calls)
+            look.update({"ai": ans["ai"], "dropped": ans["dropped"]})
+            if ans["error"]:
+                look["ai_error"] = ans["error"]
+            for r in rows:
+                if r["id"] in ans["verdicts"]:
+                    r.update(ans["verdicts"][r["id"]])
+        return look
+
     def transcript_edit(self, source: str, transcript: str, mode: str, words: Optional[List[List[int]]] = None, segments: Optional[List[str]] = None,
                         overlap: str = "refuse", subtitles: Optional[List[str]] = None, output: Optional[str] = None, silence: bool = True) -> Dict[str, Any]:
         """ADR-123: preview a transcript edit. transcription-skill `select` turns the user's selection into removed spans with their gaps, then
@@ -1425,7 +1582,8 @@ class Service:
 
     def revise(self, ir: ProjectIR, ir_path: str, feedback: str = "", user_requirements: Optional[Dict[str, Any]] = None, who: Optional[str] = None,
                ai_recommendations: Optional[List[Dict[str, Any]]] = None, ai_model: str = "host-chat", editor_timeline: Optional[str] = None,
-               editor_subject: Optional[str] = None, scope: Optional[str] = None, scope_by: Optional[str] = None, channel: Optional[str] = None) -> Dict[str, Any]:
+               editor_subject: Optional[str] = None, scope: Optional[str] = None, scope_by: Optional[str] = None, channel: Optional[str] = None,
+               review_nudges: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
         """Plan v(n) → v(n+1): re-plan from the recorded analysis with the rejections and feedback applied. v(n) is snapshotted
         first and never modified; rejected decisions are carried into v(n+1) as history (status REJECTED, no operations).
         ai_recommendations (ADR-050): the answer of the chat model the agent runs in to the brief `plan --ai-brief` returned.
@@ -1508,7 +1666,9 @@ class Service:
                        "key": (d.get("params") or {}).get("suppress_key") or (d.get("params") or {}).get("candidate")} for d in rejected]
         request = Request(raw=raw, received_at=old["request"]["received_at"], channel=old["request"]["channel"],
                           args={**(old["request"].get("args") or {}), "requirements": prev_req, "revised_at": now_iso(), **({"brief": brief_record} if brief_record else {}),
-                                **({"entities": ent_rec} if ent_rec is not None else {})})
+                                **({"entities": ent_rec} if ent_rec is not None else {}),
+                                # ADR-144: every cut point the self-review has moved, round by round (the evidence is on each decision)
+                                **({"review": {"nudges": [dict(n) for n in review_nudges], "rounds": max(int(n["round"]) for n in review_nudges)}} if review_nudges else {})})
         new_version = ir.version + 1
         fresh = ProjectIR.new(old["project"]["name"], old["project"]["profile"], self.workspace)
         fresh.doc["project"] = dict(old["project"])   # same project identity: sessions / events keep their deterministic ids across versions

@@ -39,6 +39,7 @@ from .dubbing import OP as DUB_OP, PARAMS as DUB_PARAMS, SKILL as DUB_SKILL, ir_
 from .publish import SKILL as PUBLISH_SKILL, SUBJECT as PUBLISH_SUBJECT
 from .editing import RETAKES_OP, TRANSCRIPT_EDIT_OP
 from .word_cut import SUBJECT as WORD_CUT_SUBJECT
+from .cut_review import SUBJECT as NUDGE_SUBJECT, apply_nudges, complement
 from . import chapters as chapters_task
 from .microphones import (AUTOMIX_SKILL, EXTRACT_SKILL as MIC_EXTRACT_SKILL, SUBJECT as AUTOMIX_SUBJECT, TRACKS_ROLE, TRACKS_SKILL, TRACKS_SUBJECT, ir_automix,
                           ir_tracks)
@@ -982,6 +983,19 @@ def build_plan(decisions: List[Decision], analysis: AnalysisResult, tools: Dict[
                 dec_ids += [d.id for d in (cond_dec, te_dec, *rt_decs) if d is not None]
             if not keep:
                 raise ValueError(f"{asset.id}: the approved proposals and the other cuts remove the whole source; nothing would be left to deliver")
+            # ADR-144: the cut points the self-review moved (each a CONFIRM decision): a kept range's edge goes to the position cut_nudge@1 derived; the editor's
+            # timeline and the selects keep their own exact ranges
+            nudge_decs = [d for d in decisions if d.subject == NUDGE_SUBJECT and d.type == "TRANSFORM" and d.status != "REJECTED" and d.params.get("asset_id") == asset.id] \
+                if editor_dec is None and asset.id not in audio_subjects else []
+            if nudge_decs:
+                keep, applied, nprob = apply_nudges(keep, [d.params["nudge"] for d in nudge_decs], dur)
+                applied_ids = [d.id for d in nudge_decs if d.params["nudge"] in applied]
+                if applied:
+                    removed = complement(keep, dur)
+                    dec_ids += [x for x in applied_ids if x not in dec_ids]
+                    summary.append(f"Moved {len(applied)} cut point(s) of {asset.path.split('/')[-1]} after the self-review of the render (pending confirmation)")
+                summary += [f"{asset.path.split('/')[-1]}: a cut point was not moved: {x}" for x in nprob]
+                start, end = keep[0][0], keep[-1][1]
             order += 1
             kept_total = sum(e - s for s, e in keep)
             if asset.id in audio_subjects:
