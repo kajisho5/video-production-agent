@@ -195,7 +195,7 @@ class CompileAndRenderTests(_Base):
         self.assertEqual(out["status"], "COMPLETED", out)
         [argv] = [c[1:] for c in calls(self.log) if c[0] == "sfx-cues"]
         self.assertTrue(any(a.startswith("--emphasis=") for a in argv)); self.assertFalse(any(a.startswith("--cuts=") for a in argv), "no cut point, no --cuts")
-        self.assertTrue(any(a.startswith("--library=") and a.endswith("/fx") for a in argv))
+        self.assertTrue(any(a.startswith("--library=") and os.path.basename(a.split("=", 1)[1]) == "fx" for a in argv))
 
 
 class AdapterTests(_Base):
@@ -242,7 +242,7 @@ class AdapterTests(_Base):
         prog = str(Path(ws) / "prog.mp4")
         got = ap.expand_cue_sheet({"operation": "MIX_AT", "input": "prog", "cue_sheet": "sheet", "output": "out"}, {"sheet": sheet, "prog": prog})
         self.assertEqual(got["inputs"][0], "prog"); self.assertEqual(got["starts"], [0.0, 2.0, 4.0, 9.0]); self.assertEqual(got["levels"][1], {"gain_db": -6.0})
-        self.assertTrue(all(i.startswith(str(Path(sheet).parent / "files")) for i in got["inputs"][1:]))
+        self.assertTrue(all(Path(i).parent == Path(sheet).parent / "files" for i in got["inputs"][1:]))
         self.assertNotIn("cue_sheet", got)
         d = json.loads(Path(sheet).read_text(encoding="utf-8"))
         d["cues"][0]["file_offset"] = 0.3
