@@ -14,6 +14,8 @@ from typing import Any, Dict, List
 from ..models import Request, Requirement
 from ..policy.rules import RuleSet
 from ..profiles.loader import Profile
+from . import youtube_pass as ytp
+from . import delivery_presets as dp
 from .microphones import AUTOMIX_KEY, AUTOMIX_PHRASES, MICS_KEY, TRACKS_KEY, TRACKS_PHRASES, preset_requirements
 
 KEYWORDS = [
@@ -63,12 +65,25 @@ def extract_requirements(request: Request, profile: Profile, rules: RuleSet) -> 
         for key, add in (ents.get("requirements") or {}).items():
             if key not in taken:
                 reqs.append(Requirement(key=key, value=add["value"], provenance="PREFERENCE", source=f"entities:{add.get('entity') or ''}"))
+    # ADR-144: the cut points the self-review moved (round by round): an AI judgement the agent's own measurement confirmed, never the user's word
+    rv = args.get("review") or {}
+    if rv.get("nudges"):
+        reqs.append(Requirement(key="review.cut_nudges", value=[dict(n) for n in rv["nudges"]], provenance="AI_GENERATED", source=f"self-review:{rv.get('rounds', '')}"))
     # keyword pass on the raw text (only unambiguous phrases)
     seen = {r.key for r in reqs}
     for rx, key, value in KEYWORDS:
         if request.raw and rx.search(request.raw) and key not in seen:
             reqs.append(Requirement(key=key, value=value, provenance="USER", source="request-text"))
             seen.add(key)
+    # ADR-161: the YouTube editing pass (opt-in): the requirements it derives (a key the user gave stays theirs), from its key or phrase
+    for r in ytp.expand(reqs, request.raw or ""):
+        reqs.append(r)
+        seen.add(r.key)
+    # ADR-162: 「キーフィルで2本」 / 「レイヤー別」 name a delivery preset; the user's own delivery.preset wins
+    named = dp.phrases(request.raw or "")
+    if named and dp.KEY not in seen:
+        reqs.append(Requirement(key=dp.KEY, value=named if len(named) > 1 else named[0], provenance="USER", source="request-text"))
+        seen.add(dp.KEY)
     # ADR-134: "automix" / 「自動ミックス」 / "interpreter tracks" / 「通訳トラック」 in the request text, only for a clip whose microphones are declared
     # (without them the phrase names nothing the plan could do, and is left alone)
     if request.raw and MICS_KEY in seen:

@@ -252,6 +252,12 @@ def main() -> int:
         if bad:
             return bad
         companions["stinger"] = p
+    key_fill = (vrule.get("key_fill") or None) if kind in ("video", "delivery") else None
+    if key_fill and key_fill.get("key_file") is not None:   # qc-skill ADR-028: the key of a key / fill pair is a second input, resolved and fingerprinted (provenance.key_input)
+        p, bad = resolve(key_fill["key_file"], roots, "rules.video.key_fill.key_file")
+        if bad:
+            return bad
+        companions["key"] = p
     arule = (rules.get("audio") if kind == "audio" else (rules.get("delivery") or {}).get("audio") if kind == "delivery" else None) or {}
     seam_rule = arule.get("loop_seam") or None
     if MODE == "cancelled":
@@ -281,7 +287,7 @@ def main() -> int:
         ms += [measurement("delivery.extension", Path(src).suffix.lstrip("."), None, "OBSERVED")]
     prefixes = {"video": ("video.",), "audio": ("audio.",), "subtitle": ("subtitle.",), "delivery": ("video.", "audio.", "subtitle.", "delivery.")}[kind]
     checks, findings = [], []
-    opt_in = {"video.vmaf_meets_minimum", "video.ssim_meets_minimum", "video.psnr_meets_minimum"} | {c for c in CONTRACT["checks"] if c.startswith(("video.stinger_", "audio.loop_seam_"))}
+    opt_in = {"video.vmaf_meets_minimum", "video.ssim_meets_minimum", "video.psnr_meets_minimum", "video.cuts_match_expected"} | {c for c in CONTRACT["checks"] if c.startswith(("video.stinger_", "audio.loop_seam_")) or c == "video.key_fill_match"}
     if operation in ("check", "validate"):
         opted = {f"video.{m}_meets_minimum" for m in metrics}
         for cid in CONTRACT["checks"]:
@@ -289,8 +295,20 @@ def main() -> int:
                 checks.append({"check_id": cid, "category": cid.split(".")[0], "status": "PASS", "measurement_ids": [m["id"] for m in ms if m["category"] == cid.split(".")[0]][:2], "finding_codes": [], "evidence": {}})
         if stinger:
             stinger_checks(stinger, checks, findings, ms)
+        if key_fill:   # the pair's frames, from FAKE_QC_KEYFILL (ok | mismatch); the fake reads no pixel
+            bad = os.environ.get("FAKE_QC_KEYFILL") == "mismatch"
+            checks.append({"check_id": "video.key_fill_match", "category": "video", "status": "FAIL" if bad else "PASS", "measurement_ids": [], "finding_codes": ["VIDEO_KEY_FILL_MISMATCH"] if bad else [], "evidence": []})
+            if bad:
+                findings.append({"code": "VIDEO_KEY_FILL_MISMATCH", "category": "video", "severity": "FAIL", "message": "the key differs from the fill's alpha in 3 frames", "check_id": "video.key_fill_match"})
         if seam_rule:
             seam_checks(seam_rule, f["duration"], checks, findings, ms)
+        if vrule.get("expected_cuts"):   # qc-skill video.cuts_match_expected (opt-in by the rule): FAKE_QC_CUT_MISMATCH = the planned cut (seconds) the picture does not show
+            bad_at = [float(x) for x in os.environ.get("FAKE_QC_CUT_MISMATCH", "").split(",") if x.strip()]
+            wrong = [t for t in vrule["expected_cuts"] if any(abs(float(t) - b) <= 0.01 for b in bad_at)]
+            ms.append(measurement("video.scene_cuts", {"measured": True, "cuts": [t for t in vrule["expected_cuts"] if t not in wrong]}, None, "ffmpeg:scdet"))
+            checks.append(check("video.cuts_match_expected", "FAIL" if wrong else "PASS", ["VIDEO_CUT_MISMATCH"] if wrong else []))
+            for t in wrong:
+                findings.append({"code": "VIDEO_CUT_MISMATCH", "category": "video", "severity": "FAIL", "timestamp": t, "message": f"no cut within {vrule.get('cut_match_window_sec', 0.5)}s of the planned {t:.3f}s"})
         if MODE == "verdict_fail" or (kind in ("video", "delivery") and not f["video"]):
             checks[0].update(status="FAIL", finding_codes=["VIDEO_STREAM_MISSING"])
             findings.append({"code": "VIDEO_STREAM_MISSING", "category": "video", "severity": "FAIL", "message": "no video stream", "check_id": checks[0]["check_id"], "argv": ["scrubbed"]})
@@ -378,11 +396,13 @@ def seam_checks(rule, duration, checks, findings, ms) -> None:
         if unknown:
             checks.append(check(cid, "UNKNOWN", reason="seam 2.0: within window_sec of the start of the file"))
             continue
-        bad = vals[key] > float(rule[field])
+        per_seam = json.loads(os.environ.get("FAKE_QC_SEAM_LEVELS", "{}")) if key == "level" else {}   # ADR-144: {"<seam seconds>": level dB} for single seams
+        over = [sm for sm in seams if float(per_seam.get(str(sm["time_sec"]), per_seam.get(f"{float(sm['time_sec']):g}", vals[key]))) > float(rule[field])]
+        bad = bool(over)
         checks.append(check(cid, "FAIL" if bad else "PASS", [code] if bad else []))
-        if bad and seams:
-            findings.append({"code": code, "category": "audio", "severity": "FAIL", "timestamp": seams[0]["time_sec"],
-                             "message": f"{len(seams)} seam(s) over the limit: {key} {vals[key]} > {rule[field]}"})
+        for sm in over:
+            findings.append({"code": code, "category": "audio", "severity": "FAIL", "timestamp": sm["time_sec"],
+                             "message": f"seam {sm['time_sec']}s over the limit: {key} {per_seam.get(str(sm['time_sec']), vals[key])} > {rule[field]}"})
 
 
 def run_package(req, roots, operation, kind, params, rules, argv) -> int:

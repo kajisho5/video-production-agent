@@ -43,7 +43,7 @@ def _tool_entry(contract: Dict[str, Any], tool: str) -> Dict[str, Any]:
 class HandoffParam:
     name: str                                   # requirement key suffix: job.<skill>.<name>
     arg: str                                    # the contract's name for it (input_schema property, or the flag / positional it documents)
-    kind: str                                   # file | dir | enum | bool
+    kind: str                                   # file | dir | enum | enum_list (comma-separated enum values) | bool
     choices: Callable[[Dict[str, Any]], Tuple[str, ...]] = lambda c: ()   # enum values, read from the pinned contract
     suffixes: Tuple[str, ...] = ()              # file: accepted extensions (lower case)
     marker: Optional[str] = None                # dir: a file that must be inside it
@@ -79,6 +79,18 @@ def _blender_presets(c: Dict[str, Any]) -> Tuple[str, ...]:
     return tuple(_tool_entry(c, "blender-skill/render")["options"]["--resolution-preset"]["choices"])
 
 
+def _blender_render_option(c: Dict[str, Any], opt: str) -> Dict[str, Any]:
+    return _tool_entry(c, "blender-skill/render")["options"][opt]
+
+
+def _blender_alpha_modes(c: Dict[str, Any]) -> Tuple[str, ...]:
+    return tuple(_blender_render_option(c, "--alpha-mode")["choices"])
+
+
+def _blender_passes(c: Dict[str, Any]) -> Tuple[str, ...]:
+    return tuple(_blender_render_option(c, "--passes")["choices"])
+
+
 def _hyperframes_codecs(c: Dict[str, Any]) -> Tuple[str, ...]:
     return tuple(_tool_entry(c, "hyperframes-skill/render")["input_schema"]["properties"]["codec"]["enum"])
 
@@ -108,6 +120,9 @@ PINS: Dict[str, HandoffPin] = {p.skill: p for p in (
             HandoffParam("model", "file", "file", suffixes=_BLENDER_MODELS, required=True, doc="the 3D file to render (positional FILE)"),
             HandoffParam("preset", "--resolution-preset", "enum", choices=_blender_presets, doc="frame size by name (the contract's resolution presets)"),
             HandoffParam("transparent", "--transparent", "bool", doc="render with alpha for compositing (SKILL.md: RGBA PNG or ProRes 4444 .mov)"),
+            # ADR-162: blender-skill 0.32.0 (pinned): how the alpha's colour is stored (a layer for a key / fill or an NLE), and the render passes
+            HandoffParam("alpha_mode", "--alpha-mode", "enum", choices=_blender_alpha_modes, doc="how the colour is stored with alpha: straight or premultiplied (needs transparent)"),
+            HandoffParam("passes", "--passes", "enum_list", choices=_blender_passes, doc="render passes, comma-separated (one engine must offer them all): a multilayer .exr or one PNG per pass"),
         ),
         next_step=_render_3d_next,
         note="needs Blender 4.2+ on the machine (the contract's external_tools.required); `python3 scripts/_contract.py doctor --json` says whether it is found"),
@@ -146,6 +161,20 @@ def parse_param(p: HandoffPin, name: str, value: Any) -> Any:
         raise HandoffParameterError(f"{key} is a switch (true / false), got {value!r}")
     if not isinstance(value, str) or not value.strip():
         raise HandoffParameterError(f"{key} must be a non-empty string, got {value!r}")
+    if hp.kind == "enum_list":   # ADR-162: "a,b" -> the checked "a,b"; the pinned contract says which engines offer each value, and one must offer them all
+        choices = tuple(hp.choices(p.contract()))
+        items = [x.strip() for x in value.split(",")]
+        if not all(items) or len(set(items)) != len(items):
+            raise HandoffParameterError(f"{key} must be distinct values separated by commas, got {value!r}")
+        bad = [x for x in items if x not in choices]
+        if bad:
+            raise HandoffParameterError(f"{key}: {', '.join(bad)} is not one of {', '.join(choices)} ({p.package} {p.version} contract)")
+        engines = (_blender_render_option(p.contract(), "--passes").get("engines") or {}) if p.skill == "render_3d" else {}
+        common = set.intersection(*[set(engines.get(x) or []) for x in items]) if engines else {"any"}
+        if not common:
+            raise HandoffParameterError(f"{key}: {', '.join(items)} are not all offered by one render engine ({'; '.join(f'{x}: ' + '/'.join(engines.get(x) or []) for x in items)}), "
+                                        f"so one render cannot make them")
+        return ",".join(items)
     if hp.kind == "enum":
         choices = tuple(c for c in hp.choices(p.contract()) if c not in hp.withheld)
         if value in hp.withheld:

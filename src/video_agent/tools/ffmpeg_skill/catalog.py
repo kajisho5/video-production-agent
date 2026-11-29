@@ -23,8 +23,9 @@ CATALOG: Dict[str, Dict[str, Any]] = {
     # loudness decision. It is a detected flag: emitted only where the checkout's contract publishes it, and only for a platform preset (one
     # whose name is also a check.py platform), since 4.0 refuses it on any other preset. Exit 1 with error.kind `verification` (a required
     # delivery property missed, the file kept) is a QA failure, not a tool failure (`verification_keeps_output`).
-    "export": {"positional": ["input"], "flags": {"preset": "str", "fit": "str", "crf": "int", "allow_long": "bool", "no_scale": "bool", "no_normalize": "bool", "output": "path_out"},
-               "detected_flags": ["no_normalize"], "verification_keeps_output": True,
+    # ADR-162: `alpha_mode` (--alpha-mode straight|premultiplied, ffmpeg-skill 4.x) is a detected flag too: sent only for the alpha presets of a delivery preset
+    "export": {"positional": ["input"], "flags": {"preset": "str", "fit": "str", "crf": "int", "allow_long": "bool", "no_scale": "bool", "no_normalize": "bool", "alpha_mode": "str", "output": "path_out"},
+               "detected_flags": ["no_normalize", "alpha_mode"], "required_when_given": ["alpha_mode"], "verification_keeps_output": True,
                "produces_output": True, "result_keys": ["output", "probe", "verification", "loudness"]},
     # ADR-135: the stream-copy join of a chunked render's exported chunks (`--transition none --copy`, ffmpeg-skill 2.24+). The agent drives
     # join.py only this way, so a checkout whose --help does not offer --copy cannot run it (the plan is then not chunked)

@@ -304,6 +304,8 @@ def run_qa(adapter: ToolAdapter, ir_doc: Dict[str, Any], paths: Dict[str, str], 
             qc_items(art, path, "audio" if subject.get("audio_only") else "delivery", qc_key=qc_key)
             if stinger_cfg is not None and qc_checks.stinger_concat(ir_doc, asset_id) is not None:   # ADR-112: the stinger join, on the delivered file
                 rep.items.extend(stinger_items(ir_doc, subject, art, path, paths, results, stinger_cfg, tools, measure))
+            if t.get("key") and t.get("preset"):   # ADR-162: a key-fill pair: the key against the fill's alpha / the fill black outside the key, every frame
+                rep.items.extend(key_fill_items(art, path, paths.get(f"{art}_key"), tools, measure))
             if loop_cfg is not None and qc_checks.bed_mix_subject(ir_doc) == asset_id:   # ADR-112: the seams of the bed this deliverable carries
                 rep.items.extend(loop_seam_items(art, paths, results, loop_cfg, tools, measure, loop_memo))
             for i in rep.items[start_idx:]:
@@ -489,6 +491,27 @@ def stinger_items(doc: Dict[str, Any], subject: Dict[str, Any], art: str, path: 
     return items + _qc_check_items(data, art, qc_checks.STINGER_CHECKS, qc_checks.STINGER_FINDINGS,
                                    "the stinger covers the picture at its cut point (alpha >= 253/255 in every pixel), inside its stated cover"
                                    + (", and each delivered cut shows its frame" if cuts and cfg.get("max_cut_frame_difference") is not None else ""), "stinger cut point")
+
+
+KEY_FILL_CHECKS = ("video.key_fill_match",)
+KEY_FILL_FINDINGS = ("VIDEO_KEY_FILL_MISMATCH",)
+
+
+def key_fill_items(art: str, path: str, key_path: Optional[str], tools: Dict[str, str], measure: Any) -> List[QAItem]:
+    """ADR-162: qc-skill's `video.key_fill_match` on a key-fill pair (the fill is the input, the key its rule's key_file): size, rate, frame count, start time and
+    timecode first, then every frame. A pair qc-skill cannot be asked about is a WARN that says why, never a silent pass."""
+    exp = "the key file has the fill's size, rate, frame count and start, and every frame's key matches the fill"
+    if not key_path or not os.path.isfile(key_path):
+        return [QAItem("qc", "video.key_fill_match", "FAIL", "the key file is missing", exp, kind="judgement", artifact=art, fix_hint="the key-fill export wrote no key file; render again")]
+    try:
+        key_sha = _sha256(key_path)
+    except OSError as e:
+        return [QAItem("qc", "video.key_fill_match", "WARN", f"not checked: the key file cannot be read ({e.strerror or e})", exp, kind="judgement", artifact=art)]
+    data, why = _qc_check_run(tools, measure, {"input": path, "kind": "video", "rules": {"video": {"key_fill": {"key_file": key_path}}}}, _sha256(path), "video", companion=("key", key_sha))
+    if data is None:
+        hint = "install / fix qc-skill (VIDEO_AGENT_QC_DIR) and render again to run the check" if "not installed" in why else "see the qc-skill error"
+        return [QAItem("qc", "video.key_fill_match", "WARN", f"not checked: {why}", exp, kind="judgement", artifact=art, fix_hint=hint)]
+    return _qc_check_items(data, art, KEY_FILL_CHECKS, KEY_FILL_FINDINGS, exp, "key / fill pair")
 
 
 def loop_seam_items(art: str, paths: Dict[str, str], results: List[ToolResult], cfg: Dict[str, Any], tools: Dict[str, str], measure: Any,

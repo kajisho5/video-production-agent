@@ -24,7 +24,7 @@ STEP_PARAMETERS = {"silence_cleanup": ("asset", "keep", "removed", "accurate"),
                    "video_cut": ("asset", "keep", "removed", "accurate", "precision", "segment_cache"),
                    "video_condense": ("asset", "keep", "removed", "accurate", "condense"),
                    "video_punch_in": ("asset", "start", "end", "scale", "subject"), "loudness_normalization": ("asset", "target_lufs", "true_peak"),
-                   "delivery_export": ("preset", "target"), "delivery_check": ("platform", "target"),
+                   "delivery_export": ("preset", "target", "alpha_mode"), "delivery_check": ("platform", "target"),   # ADR-162: the alpha presets state how the colour is stored
                    # editing operations (ADR-029): the IR parameter allowlist of each operation plus the subject / references
                    "video_concat": ("asset", "inputs", "transition", "width", "height", "fps", "mode", "pad_color", "stinger"),
                    "camera_switch": ("asset", "inputs", "switch", "audio", "fix_drift"),
@@ -94,7 +94,7 @@ STEP_PARAMETERS = {"silence_cleanup": ("asset", "keep", "removed", "accurate"),
                    # dubbing-skill DUB (ADR-085): the subject, the user's files (translated / source cues, reference voice + its consent record) and the typed options
                    "speech_dub": ("asset", "lang", "cues", "source_cues", "engine", "voice", "reference", "consent", "on_unfit", "pronunciation", "duck", "voice_gain", "max_overrun"),
                    # handed-off jobs with a pinned Skill contract (ADR-080): the job.<skill>.<name> parameters, named for the handoff (never run here)
-                   "render_3d": ("model", "preset", "transparent"),
+                   "render_3d": ("model", "preset", "transparent", "alpha_mode", "passes"),
                    # ADR-151 (replacing ADR-080's handoff parameters scene / codec): the clip made from nothing by hyperframes-skill (the copy itself is in execution.blank)
                    "html_scene_render": ("engine", "duration", "aspect", "width", "height", "size", "style", "template", "codec", "bpm", "loop", "alpha", "cards", "music", "music_seconds", "kit", "font", "font_file", "project", "comp", "beats", "expected"),
                    # publish-skill (ADR-087): the subject, its delivery target, the platform and the metadata the user approved
@@ -317,6 +317,8 @@ def validate_plan(doc: Dict[str, Any], registry=None, supports=None) -> List[str
     errs += check_word_cuts(doc)
     from .semantic_delete import check_semantic_cuts   # ADR-142: a semantic cut's quote, protected words and instruction are what the rule measures again
     errs += check_semantic_cuts(doc)
+    from .cut_review import check_cut_nudges   # ADR-144: a moved cut point is where cut_nudge@1 puts it, and the trim has an edge there
+    errs += check_cut_nudges(doc)
     if (doc.get("analysis") or {}).get("edit_view") is not None:   # ADR-143: the view the AI read is the one its observations and rule give
         from .edit_view import check_view
         errs += check_view(doc["analysis"]["edit_view"], [o.get("id") for o in doc["analysis"].get("observations") or []] or ["-"])

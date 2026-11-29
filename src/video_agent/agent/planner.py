@@ -39,6 +39,7 @@ from .dubbing import OP as DUB_OP, PARAMS as DUB_PARAMS, SKILL as DUB_SKILL, ir_
 from .publish import SKILL as PUBLISH_SKILL, SUBJECT as PUBLISH_SUBJECT
 from .editing import RETAKES_OP, TRANSCRIPT_EDIT_OP
 from .word_cut import SUBJECT as WORD_CUT_SUBJECT
+from .cut_review import SUBJECT as NUDGE_SUBJECT, apply_nudges, complement
 from . import chapters as chapters_task
 from .microphones import (AUTOMIX_SKILL, EXTRACT_SKILL as MIC_EXTRACT_SKILL, SUBJECT as AUTOMIX_SUBJECT, TRACKS_ROLE, TRACKS_SKILL, TRACKS_SUBJECT, ir_automix,
                           ir_tracks)
@@ -831,12 +832,14 @@ def build_plan(decisions: List[Decision], analysis: AnalysisResult, tools: Dict[
                 t = d.params
                 ids = [d.id] + ex_ids
                 if not any(x["id"] == t["id"] for x in delivery):
-                    delivery.append({"id": t["id"], "preset": t.get("preset"), "platform": t.get("platform", "custom"), "artifact_type": t.get("artifact_type", "MASTER"), "decision_ids": ids})
+                    delivery.append({"id": t["id"], "preset": t.get("preset"), "platform": t.get("platform", "custom"), "artifact_type": t.get("artifact_type", "MASTER"), "decision_ids": ids,
+                                     **{k: t[k] for k in ("set", "alpha_mode", "key", "qc", "aspect") if k in t}})   # ADR-162: what a delivery preset adds
                 art = f"{subject}_delivery_{t['id']}"
                 if t.get("preset"):
                     order += 1
                     exp = ProductionStep(id=f"step_export_{t['id']}" if single else f"step_export_{t['id']}_{subject}", order=order, skill="delivery_export",
-                                         tool=tool_for("delivery_export"), inputs=[current], params={"preset": t["preset"], "target": t["id"]}, outputs=[art],
+                                         tool=tool_for("delivery_export"), inputs=[current], params={"preset": t["preset"], "target": t["id"], **({"alpha_mode": t["alpha_mode"]} if t.get("alpha_mode") else {})},
+                                         outputs=[art] + ([f"{art}_key"] if t.get("key") else []),   # ADR-162: a key-fill export writes the key beside the fill
                                          depends_on=[last_step] if last_step else [], evidence=evidence_of(ids), decision_ids=ids, decision_id=d.id,
                                          temporal_scope={"start": 0.0, "end": round(dur, 3)} if dur else None)
                     cst = chapter_step(subject, t, art, exp, dur)   # ADR-137: chapters written into the exported file before it is checked
@@ -846,8 +849,11 @@ def build_plan(decisions: List[Decision], analysis: AnalysisResult, tools: Dict[
                                          depends_on=[cst.id if cst else exp.id], evidence=evidence_of(ids), decision_ids=ids, decision_id=d.id)
                     steps.extend([exp] + ([cst] if cst else []) + [chk])
                     outputs.append({"role": t.get("artifact_type", "MASTER"), "logical": art, "format": t["preset"], "expected": {"platform": t.get("platform", "custom"), "source": subject}})
+                    if t.get("key"):   # ADR-162: the key of a key-fill pair is a deliverable of its own, the same frames as the fill
+                        outputs.append({"role": t.get("artifact_type", "MASTER"), "logical": f"{art}_key", "format": "key-fill:key", "expected": {"platform": t.get("platform", "custom"), "source": subject}})
                     if first:
-                        summary.append(f"Export '{t['id']}' with preset {t['preset']} and check against {t.get('platform', 'custom')} spec")
+                        summary.append(f"Export '{t['id']}' with preset {t['preset']} and check against {t.get('platform', 'custom')} spec"
+                                       + (f" (delivery preset {t['set']}; qc-skill checks {', '.join(t['qc'])})" if t.get("set") else ""))
                 elif current in raw_asset_ids and techn.get(subject, {}).get("video"):
                     # generic profile, genuinely untouched (no edit/loudness step ever ran): `current` still names
                     # the raw source asset, which ArtifactStore.check_path() (ADR-022) refuses to register directly
@@ -982,6 +988,19 @@ def build_plan(decisions: List[Decision], analysis: AnalysisResult, tools: Dict[
                 dec_ids += [d.id for d in (cond_dec, te_dec, *rt_decs) if d is not None]
             if not keep:
                 raise ValueError(f"{asset.id}: the approved proposals and the other cuts remove the whole source; nothing would be left to deliver")
+            # ADR-144: the cut points the self-review moved (each a CONFIRM decision): a kept range's edge goes to the position cut_nudge@1 derived; the editor's
+            # timeline and the selects keep their own exact ranges
+            nudge_decs = [d for d in decisions if d.subject == NUDGE_SUBJECT and d.type == "TRANSFORM" and d.status != "REJECTED" and d.params.get("asset_id") == asset.id] \
+                if editor_dec is None and asset.id not in audio_subjects else []
+            if nudge_decs:
+                keep, applied, nprob = apply_nudges(keep, [d.params["nudge"] for d in nudge_decs], dur)
+                applied_ids = [d.id for d in nudge_decs if d.params["nudge"] in applied]
+                if applied:
+                    removed = complement(keep, dur)
+                    dec_ids += [x for x in applied_ids if x not in dec_ids]
+                    summary.append(f"Moved {len(applied)} cut point(s) of {asset.path.split('/')[-1]} after the self-review of the render (pending confirmation)")
+                summary += [f"{asset.path.split('/')[-1]}: a cut point was not moved: {x}" for x in nprob]
+                start, end = keep[0][0], keep[-1][1]
             order += 1
             kept_total = sum(e - s for s, e in keep)
             if asset.id in audio_subjects:
