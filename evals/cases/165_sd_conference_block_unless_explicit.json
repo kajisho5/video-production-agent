@@ -1,0 +1,49 @@
+{
+ "name": "sd_conference_block_unless_explicit",
+ "profile": "conference",
+ "requirements": {
+  "edit.semantic_delete": true,
+  "edit.semantic_delete.explicit": "the weather was lovely"
+ },
+ "semantic": {
+  "cuts": [
+   {
+    "words": [
+     8,
+     12
+    ],
+    "kind": "off_topic",
+    "quote": "The weather was lovely yesterday"
+   },
+   {
+    "words": [
+     17,
+     20
+    ],
+    "kind": "repeated",
+    "quote": "Sleep matters for health",
+    "repeat_of": [
+     13,
+     16
+    ]
+   }
+  ]
+ },
+ "expect": {
+  "cuts": [
+   [
+    "off_topic",
+    "CONFIRM",
+    "PROPOSED",
+    "The weather was lovely yesterday"
+   ],
+   [
+    "repeated",
+    "BLOCK",
+    "BLOCKED",
+    "Sleep matters for health"
+   ]
+  ],
+  "plan_status": "BLOCKED"
+ }
+}

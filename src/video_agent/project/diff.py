@@ -8,7 +8,8 @@ from typing import Any, Dict, List, Tuple
 
 
 def _dkey(d: Dict[str, Any]) -> str:
-    return f"{d['subject']}@{(d.get('params') or {}).get('asset_id', '-')}"
+    p = d.get("params") or {}
+    return f"{d['subject']}@{p.get('asset_id', '-')}" + (f"#{p['suppress_key']}" if p.get("suppress_key") else "")   # ADR-142 / ADR-144: one decision per cut / per moved point of a source
 
 
 def _okey(op: Dict[str, Any]) -> str:
