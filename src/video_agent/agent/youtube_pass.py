@@ -5,15 +5,20 @@
         internal pauses stay the CONFIRM `silence.internal` decisions) and the end-screen area kept free (`motion.reserved_regions`, motion-graphics-skill)
       → one KEEP decision `edit.youtube_pass` that lists every part: what is planned and why, what is not planned and which Skill step it waits for
 
+ADR-171 (this file's second half): emphasis captions are planned when the user names the Remotion project (`remotion.project`, installed by them: the agent never makes
+or installs one) -- the pass derives `remotion.comp=Emphasis`, `remotion.words=transcript` (the transcript's own word timings on the delivered timeline) and
+`remotion.emphasis_auto=numbers,names`, a CONFIRM render like every Remotion step. Sound effects stay not planned, now for two named reasons (the cue sheet, the
+mux), and punch-in for three.
+
 Parts whose Skill step is not in the pins are NOT planned and are said so in the decision (a part is never faked):
 
 - punch-in "at a share of the cuts": video-editing-skill PUNCH_IN is pinned, but the Project IR holds one `video.punch_in` range and the speaker's box is the
   user's (nothing here measures it); `edit.punch_in` stays the explicit way to ask for one zoom.
-- emphasis captions: the Remotion Skill's Emphasis composition and `analyze --emphasis / --emphasis-auto` are pinned (0.19.0), but its `pipeline` (the one
-  tool this agent calls) takes neither option, so no plan can ask for them.
-- sound effects at the cuts and at the emphasis: sound-design-skill `sfx-cues` (the cue sheet) is pinned, but audio-production-skill MIX / MIX_TRACKS (1.5.1)
-  takes no start time per input, so a cue cannot be placed at its time. Asked only with `edit.youtube_pass.sfx=true` or the words 「効果音」 / "sound effects";
-  a request without them plans none either way.
+- emphasis captions: (ADR-161: not plannable, the Remotion Skill's `pipeline` took neither option; since Remotion Skill 0.21.0 it takes `--words /
+  --emphasis / --emphasis-auto`, and they are planned, see above).
+- sound effects at the cuts and at the emphasis: audio-production-skill 1.6.0 MIX_AT places each input at a start time (measured, see ADR-171), but the agent has no
+  cue sheet to place (sound-design-skill `sfx-cues` is not an operation of its sound-design adapter) and no way to put the mixed sound back under this pass's picture
+  (the audio path delivers audio only). Asked only with `edit.youtube_pass.sfx=true` or the words 「効果音」 / "sound effects"; a request without them plans none either way.
 - filler cuts: audio-production-skill FILLER_REMOVE works on the audio-only path (the picture is not delivered); the picture's fillers are the candidates of
   `video-agent retakes` (video-editing-skill `propose`, CONFIRM each, ADR-160).
 
@@ -21,16 +26,19 @@ Everything here is vocabulary and the wording of what the plan did; it measures 
 """
 from __future__ import annotations
 
+import os
 import re
 from typing import Any, Dict, List, Optional
 
 from ..models import Requirement
+from ..tools.remotion.adapter import EMPHASIS_AUTO
 
 KEY = "edit.youtube_pass"
 SFX_KEY = "edit.youtube_pass.sfx"
 FILLER_KEY = "edit.youtube_pass.filler"
 END_SCREEN_KEY = "edit.youtube_pass.end_screen"
-REQUIREMENT_KEYS = (KEY, FILLER_KEY, SFX_KEY, END_SCREEN_KEY)
+EMPHASIS_KEY = "edit.youtube_pass.emphasis"   # ADR-171: false | numbers | names | numbers,names (default: numbers,names)
+REQUIREMENT_KEYS = (KEY, FILLER_KEY, SFX_KEY, END_SCREEN_KEY, EMPHASIS_KEY)
 SUBJECT = "edit.youtube_pass"
 PHRASE = re.compile(r"YouTube(?:風|らしい|の定番)の?(?:編集|カット)|youtube[- ]style\s+edit(?:ing)?|youtube\s+editing\s+pass", re.I)
 SFX_PHRASE = re.compile(r"効果音|sound\s+effects?|\bsfx\b", re.I)
@@ -39,15 +47,27 @@ _OFF = (False, "false", "no", "off", "0")
 END_SCREEN_MODES = ("refuse", "report")
 
 NOT_PLANNED = {
-    "punch_in": "video-editing-skill PUNCH_IN is pinned, but the Project IR holds one video.punch_in range and the speaker's box is the user's (nothing here measures it): "
-                "ask for one zoom with edit.punch_in (+ .scale, .subject); a share of the cuts needs several ranges in the IR, which it does not have",
-    "emphasis": "the Remotion Skill's Emphasis composition and analyze --emphasis / --emphasis-auto are pinned (0.19.0), but its pipeline tool, the one this agent calls, "
-                "takes neither option: it waits for them there",
-    "sfx": "sound-design-skill sfx-cues (the cue sheet) is pinned, but audio-production-skill MIX / MIX_TRACKS (1.5.1) takes no start time per input, so a cue cannot be "
-           "placed at its time: it waits for that in audio-production-skill",
+    "punch_in": "no zoom is planned: (1) the speaker's box has a source in the agent, detection-skill faces (analysis kind face_tracks, boxes without identities), but it is not "
+                "wired to this pass: with two faces in the picture nothing says which one speaks (detection-skill speakers, mouth motion per face, is in the pinned contract "
+                "but the agent's detection adapter runs faces / tracks / text / shots only), and it was not measured here (the engine's opencv / YuNet are not installed on "
+                "the machine this was written on, and the fixtures have no face); (2) one video.punch_in range is what the Project IR and edit.punch_in take, a share of "
+                "the cuts needs several; ask for one zoom yourself with edit.punch_in (+ .scale, .subject)",
+    "emphasis_no_project": "needs remotion.project: a Remotion project made by the Remotion Skill's init.py and installed with npm install (the agent never makes or installs one, "
+                           "and Remotion's licence is the user's to accept); with it the pass draws the numbers and names of the captions emphasised (Emphasis composition, "
+                           "word times from the transcript)",
+    "emphasis_ai": "the pass was switched on by the AI's reading of the brief, and a Remotion render is drawn only on the user's own word: give remotion.project yourself",
+    "sfx": "no sound effect is planned: audio-production-skill 1.6.0 MIX_AT places each input at a start time (the agent's adapter takes it from the pinned contract; "
+           "measured on the real Skill), but two things are not in the agent: (a) handoff sfx_cue_sheet: sound-design-skill sfx-cues (which effect at which cut / "
+           "emphasis time, from the user's licensed library) is in the pinned contract but not an operation of the agent's sound-design adapter, which runs library-pick and "
+           "generate-bgm only; (b) handoff sfx_mux: the audio path (audio.production) delivers audio only, and the one place the agent puts a mixed programme sound back "
+           "under a picture is a take assembly (audio_mux), not the trimmed picture of this pass",
     "filler": "audio-production-skill FILLER_REMOVE works on the audio-only path (the picture would not be delivered); the picture's fillers are the candidates of "
               "video-agent retakes (video-editing-skill propose), each a CONFIRM decision",
 }
+SFX_HANDOFFS = ({"name": "sfx_cue_sheet", "owner": "sound-design-skill", "operation": "sfx-cues",
+                 "waits_for": "the agent's sound-design adapter to run sfx-cues (events: the cut and emphasis times of this plan) and read its cue sheet"},
+                {"name": "sfx_mux", "owner": "video-production-agent", "operation": "audio_mux",
+                 "waits_for": "a step that puts audio-production MIX_AT's programme sound under the picture of the ordinary path (today only a take assembly does)"})
 
 
 class YoutubePassError(ValueError):
@@ -82,6 +102,27 @@ def check(m: Dict[str, Requirement]) -> None:
         v = m[END_SCREEN_KEY].value
         if v not in _ON + _OFF + END_SCREEN_MODES:
             raise YoutubePassError(f"{END_SCREEN_KEY} must be true, false, refuse or report, got {v!r}")
+    if EMPHASIS_KEY in m:
+        emphasis_kinds(m[EMPHASIS_KEY].value)
+
+
+def emphasis_kinds(v: Any) -> Optional[str]:
+    """`edit.youtube_pass.emphasis`: None for false, else the kinds the captions' own words are searched for ("numbers,names" by default)."""
+    if v in _OFF:
+        return None
+    if v in _ON:
+        return ",".join(EMPHASIS_AUTO)
+    kinds = [k.strip() for k in str(v).split(",") if k.strip()]
+    if not kinds or any(k not in EMPHASIS_AUTO for k in kinds) or len(set(kinds)) != len(kinds):
+        raise YoutubePassError(f"{EMPHASIS_KEY} must be false, true, numbers, names or numbers,names, got {v!r}")
+    return ",".join(kinds)
+
+
+def wants_emphasis(values: Dict[str, Any], raw: str = "") -> bool:
+    """Whether the pass, from the user's own keys and words (before requirements exist), will draw emphasis captions: the pass is on, a Remotion project is named, no
+    other composition is chosen, and the emphasis is not switched off. The planner asks it to measure the transcript's word timings."""
+    on = values.get(KEY) in _ON or (KEY not in values and bool(raw) and bool(PHRASE.search(raw)))
+    return bool(on and values.get("remotion.project") and "remotion.comp" not in values and emphasis_kinds(values.get(EMPHASIS_KEY, True)) is not None)
 
 
 def end_screen_mode(v: Any) -> Optional[str]:
@@ -109,12 +150,44 @@ def expand(reqs: List[Requirement], raw: str) -> List[Requirement]:
                      ("edit.trim_trailing_silence", "the trailing silence is cut: it ends on the last word")):
         if key not in m or m[key].provenance == "DEFAULT":
             out.append(Requirement(key=key, value=True, provenance=m[KEY].provenance, source=f"{src}: {why}"))
+    kinds = emphasis_kinds(m[EMPHASIS_KEY].value) if EMPHASIS_KEY in m else ",".join(EMPHASIS_AUTO)
+    proj = m.get("remotion.project")
+    if kinds is not None and proj is not None and proj.provenance == "USER" and m[KEY].provenance == "USER" and "remotion.comp" not in m:
+        why = f"{src}: the numbers and names of the captions are drawn emphasised (Remotion Skill Emphasis, at the word times the transcript measured)"
+        out.append(Requirement(key="remotion.comp", value="Emphasis", provenance="USER", source=why))
+        if "remotion.words" not in m:
+            out.append(Requirement(key="remotion.words", value="transcript", provenance="USER", source=why))
+        if not any(k in m for k in ("remotion.emphasis", "remotion.emphasis_auto")):
+            out.append(Requirement(key="remotion.emphasis_auto", value=kinds, provenance="USER", source=why))
     es = end_screen_mode(m[END_SCREEN_KEY].value) if END_SCREEN_KEY in m else "refuse"
     from .finishing import parse_motion_requirements
     if es is not None and "motion.reserved_regions" not in m and parse_motion_requirements(m):   # the Skill takes reserved regions only with graphics to guard
         out.append(Requirement(key="motion.reserved_regions", value={"end_screen": True, "on_overlap": es}, provenance=m[KEY].provenance,
                                source=f"{src}: the last seconds are kept free for YouTube's end screen (motion-graphics-skill reserved region, overlaps {es})"))
     return out
+
+
+def _emphasis_part(m: Dict[str, Requirement], derived: Any) -> Dict[str, Any]:
+    """The emphasis-captions part (ADR-171): planned (a CONFIRM Remotion render) when the pass derived it, else why not."""
+    if EMPHASIS_KEY in m and emphasis_kinds(m[EMPHASIS_KEY].value) is None:
+        return {"part": "emphasis_captions", "status": "not_asked", "reason": f"{EMPHASIS_KEY}=false"}
+    comp = m.get("remotion.comp")
+    if comp is not None and derived("remotion.comp") is None:
+        return {"part": "emphasis_captions", "status": "user_set", "reason": f"remotion.comp={comp.value} was given by the user: kept as given"
+                + ("" if comp.value == "Emphasis" else "; no emphasised captions are drawn by this pass")}
+    proj = m.get("remotion.project")
+    if proj is None or proj.provenance == "DEFAULT":
+        return {"part": "emphasis_captions", "status": "not_planned", "reason": NOT_PLANNED["emphasis_no_project"]}
+    if m[KEY].provenance != "USER" or proj.provenance != "USER":
+        return {"part": "emphasis_captions", "status": "not_planned", "reason": NOT_PLANNED["emphasis_ai"]}
+    keys = [k for k in ("remotion.comp", "remotion.words", "remotion.emphasis_auto") if derived(k) is not None] or ["remotion.comp"]
+    kinds = m["remotion.emphasis_auto"].value if "remotion.emphasis_auto" in m else "the user's words"
+    installed = os.path.isfile(os.path.join(str(proj.value), "node_modules", "remotion", "package.json"))
+    if not installed:
+        return {"part": "emphasis_captions", "status": "blocked", "keys": keys, "reason": f"the Remotion project {os.path.basename(str(proj.value))} is not installed "
+                f"(run npm install in {proj.value}, then plan again): the render is blocked until it is"}
+    return {"part": "emphasis_captions", "status": "planned", "keys": keys, "reason": f"the captions' own {kinds} are drawn emphasised (Remotion Skill 0.21.0 Emphasis; the word "
+            "times are the transcript's, mapped through this plan's cuts, never guessed); a CONFIRM decision: a browser render under Remotion's own licence"}
 
 
 def parts(m: Dict[str, Requirement], mg_planned: bool = False) -> List[Dict[str, Any]]:
@@ -129,10 +202,10 @@ def parts(m: Dict[str, Requirement], mg_planned: bool = False) -> List[Dict[str,
                 "reason": "the leading and trailing silences are trimmed (the user's own edit.trim_* values win); a pause inside the speech stays a silence.internal "
                           "decision that a person confirms, because it is content-adjacent"})
     out.append({"part": "punch_in", "status": "not_planned", "reason": NOT_PLANNED["punch_in"]})
-    out.append({"part": "emphasis_captions", "status": "not_planned", "reason": NOT_PLANNED["emphasis"]})
+    out.append(_emphasis_part(m, derived))
     sfx = m.get(SFX_KEY)
     if sfx is not None and sfx.provenance != "DEFAULT" and _flag(sfx.value, SFX_KEY):
-        out.append({"part": "sound_effects", "status": "not_planned", "asked": True, "reason": NOT_PLANNED["sfx"]})
+        out.append({"part": "sound_effects", "status": "not_planned", "asked": True, "reason": NOT_PLANNED["sfx"], "handoffs": [dict(h) for h in SFX_HANDOFFS]})
     else:
         out.append({"part": "sound_effects", "status": "not_asked", "reason": "no 効果音 / sound effects in the request: none planned"})
     es = derived("motion.reserved_regions")
@@ -157,7 +230,7 @@ def decide(eng: Any, m: Dict[str, Requirement], mg_planned: bool = False) -> Non
         return
     ps = parts(m, mg_planned)
     planned = [p["part"] for p in ps if p["status"] == "planned"]
-    waiting = [p["part"] for p in ps if p["status"] == "not_planned"]
+    waiting = [p["part"] for p in ps if p["status"] in ("not_planned", "blocked")]
     ev = [m[KEY].id] + [m[k].id for k in REQUIREMENT_KEYS[1:] if k in m]
     ev += [r.id for r in m.values() if r.source.startswith(KEY) and r.id not in ev]
     eng.decide(subject=SUBJECT, type="KEEP",

@@ -15,7 +15,7 @@ from .editing import (AI_OP, CONDENSE_KEEP_LABEL, CONDENSE_OP, CONDENSE_SKILL, C
                       IMAGE_INSERT_OP, IMAGE_INSERT_SKILL, IMAGE_JOIN_SKILL, OPERATIONS, PROGRAMME, SINGLE_SOURCE_ORDER, TRIM_OP, TRIM_SKILL, concat_fps, concat_segments, input_rate, ir_operation, programme_rate,
                       kept_duration)
 from .image_insert import still_frame
-from .remotion import PARAMS as REMOTION_PARAMS, SKILL as REMOTION_SKILL, SUBJECT as REMOTION_SUBJECT
+from .remotion import DATA_KEYS as REMOTION_DATA_KEYS, PARAMS as REMOTION_PARAMS, SKILL as REMOTION_SKILL, SUBJECT as REMOTION_SUBJECT, delivered_words
 from .html_layer import PARAMS as HTML_LAYER_PARAMS, SKILL as HTML_LAYER_SKILL, SUBJECT as HTML_LAYER_SUBJECT, layer_id as html_layer_id
 from .documents import SKILL as DOCUMENT_SKILL, SUBJECT as DOCUMENT_SUBJECT
 from .bgm import BGM_INPUT, BGM_OUTPUT, SUBJECT as BGM_SUBJECT, ir_bgm, skill_of as bgm_skill_of
@@ -552,11 +552,14 @@ def build_plan(decisions: List[Decision], analysis: AnalysisResult, tools: Dict[
             out_id = f"{subject}_measured_motion"
             scope = dict(scope_of.get(subject) or {"start": 0.0, "end": durations.get(subject, 0.0)})
             p_ = {k: rd.params[k] for k in REMOTION_PARAMS if rd.params.get(k) is not None}
+            if rd.params.get("words_source") == "transcript":   # ADR-171: the transcript's words on the delivered timeline, the plan's own list
+                p_["words_data"] = delivered_words(video_ops, subject, sources, durations, analysis)
             video_ops.append({"type": REMOTION_SUBJECT, "asset": subject, "input": current_of[subject], "output": out_id, **p_, "decision_ids": [rd.id],
                               "temporal_scope": {"start": round(scope["start"], 3), "end": round(scope["end"], 3)}})
             order += 1
             st = ProductionStep(id=f"step_measured_motion_{subject}", order=order, skill=REMOTION_SKILL, tool=tool_for(REMOTION_SKILL), inputs=[current_of[subject]],
-                                params={"asset": subject, **{k: (os.path.basename(v) if isinstance(v, str) and k != "comp" else v) for k, v in p_.items()}}, outputs=[out_id],
+                                params={"asset": subject, **{k: (f"{len(v)} word(s)" if k in REMOTION_DATA_KEYS else os.path.basename(v) if isinstance(v, str) and k not in ("comp", "emphasis_auto") else v)
+                                                            for k, v in p_.items()}}, outputs=[out_id],
                                 depends_on=[last_of[subject]] if last_of.get(subject) else [], evidence=evidence_of([rd.id]), decision_ids=[rd.id], decision_id=rd.id,
                                 temporal_scope=scope)
             steps.append(st)

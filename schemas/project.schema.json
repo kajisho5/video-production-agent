@@ -2423,7 +2423,8 @@
       "Titled",
       "BeatMontage",
       "Karaoke",
-      "Pip"
+      "Pip",
+      "Emphasis"
      ]
     },
     "project": {
@@ -2437,6 +2438,74 @@
     },
     "font_file": {
      "type": "string"
+    },
+    "words": {
+     "type": "string"
+    },
+    "emphasis": {
+     "type": "string"
+    },
+    "emphasis_auto": {
+     "type": "string"
+    },
+    "words_data": {
+     "type": "array",
+     "minItems": 1,
+     "items": {
+      "type": "object",
+      "required": [
+       "text",
+       "start",
+       "end"
+      ],
+      "additionalProperties": false,
+      "properties": {
+       "text": {
+        "type": "string"
+       },
+       "start": {
+        "type": "number",
+        "minimum": 0
+       },
+       "end": {
+        "type": "number",
+        "minimum": 0
+       }
+      }
+     }
+    },
+    "emphasis_data": {
+     "type": "array",
+     "minItems": 1,
+     "items": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "object",
+        "required": [
+         "text"
+        ],
+        "additionalProperties": false,
+        "properties": {
+         "text": {
+          "type": "string"
+         },
+         "at": {
+          "type": "number"
+         },
+         "style": {
+          "enum": [
+           "pop",
+           "color",
+           "box"
+          ]
+         }
+        }
+       }
+      ]
+     }
     },
     "beats": {
      "type": "boolean"

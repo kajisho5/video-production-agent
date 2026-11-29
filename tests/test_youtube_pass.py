@@ -70,7 +70,8 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(list(parts), ["jump_cut", "punch_in", "emphasis_captions", "sound_effects", "end_screen_free"])
         self.assertEqual({k: v["status"] for k, v in parts.items()},
                          {"jump_cut": "planned", "punch_in": "not_planned", "emphasis_captions": "not_planned", "sound_effects": "not_asked", "end_screen_free": "nothing_to_guard"})
-        self.assertIn("one video.punch_in range", parts["punch_in"]["reason"]); self.assertIn("pipeline", parts["emphasis_captions"]["reason"])
+        self.assertIn("one video.punch_in range", parts["punch_in"]["reason"]); self.assertIn("remotion.project", parts["emphasis_captions"]["reason"])
+        self.assertIn("detection-skill faces", parts["punch_in"]["reason"])
         self.assertIn("none planned", parts["sound_effects"]["reason"])
         self.assertEqual((dec["type"], dec["approval"]), ("KEEP", "AUTO"))
         for p in parts.values():
@@ -91,7 +92,8 @@ class PlanTests(unittest.TestCase):
         ir2 = svc.plan([self.a], "youtube", request_text="YouTube風の編集で効果音も入れて")
         part2 = next(p for p in self._decision(ir2)["params"]["parts"] if p["part"] == "sound_effects")
         self.assertEqual((part2["status"], part2.get("asked")), ("not_planned", True))
-        self.assertIn("MIX", part2["reason"]); self.assertIn("start time per input", part2["reason"])
+        self.assertIn("MIX_AT", part2["reason"]); self.assertIn("sfx-cues", part2["reason"])
+        self.assertEqual([h["name"] for h in part2["handoffs"]], ["sfx_cue_sheet", "sfx_mux"], "what it waits for is named")
         self.assertFalse([s for s in ir2.doc["plan"]["steps"] if s["tool"].startswith("sound-design/")])
 
     def test_without_the_pass_nothing_changes(self):

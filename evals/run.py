@@ -207,6 +207,79 @@ def _blank_briefs_case(case: dict) -> dict:
     return {"case": case["name"], "ok": not failures, "failures": failures}
 
 
+def _youtube_pass_case(case: dict) -> dict:
+    """ADR-171 (roadmap step 27): the YouTube editing pass on a 5-minute talking-head fixture (a fake file carrying its speech as segments and timed words, a motion
+    graphic so the end-screen area has something to guard, a Remotion project installed by the user, a fake remotion-ffmpeg-skill): which of the five parts the plan
+    carries (planned / not planned with its reason), whether any sound-effect tool is in the plan, and the emphasised words' times on the delivered timeline."""
+    import os
+    from pipeline_harness import clear_modes, fake_media, pipeline_service
+    from test_remotion import MODES, RfCaps, project, rf_adapter, rf_capabilities
+    from video_agent.tools.remotion.adapter import PINNED_CONTRACT_PATH
+    yp = case["youtube_pass"]
+    clear_modes()
+    saved = {k: os.environ.get(k) for k in MODES}
+    for k in MODES:
+        os.environ.pop(k, None)
+    os.environ["FAKE_RF_PIN"] = str(PINNED_CONTRACT_PATH)
+    tmp = os.path.realpath(tempfile.mkdtemp())
+    failures = []
+    try:
+        # 5 minutes: 3 s of silence, then a sentence every 10 s (24 words each 0.4 s), a number in every third and a name in every fourth
+        segs, words = [], []
+        for i in range(29):
+            t0 = 3.0 + 10.0 * i
+            toks = ("so today we talk about %s and the %s" % ("%d percent" % (10 + i) if i % 3 == 0 else "growth", "Tokyo office" if i % 4 == 0 else "team")).split()
+            for k, w in enumerate(toks):
+                words.append([round(t0 + 0.4 * k, 3), round(t0 + 0.4 * k + 0.35, 3), (" " if k else "") + w])
+            segs.append([t0, round(words[-1][1], 3), " ".join(toks)])
+        svc = pipeline_service(tmp, caps=RfCaps(rf_capabilities(tmp)))
+        svc._adapter.register(rf_adapter(tmp))
+        svc.adapter([])
+        media = fake_media(tmp, duration=300.0, segments=segs, words=words, silences=[[0.0, 3.0], [296.0, None]])
+        reqs = dict(case.get("requirements") or {})
+        if yp.get("remotion_project"):
+            reqs["remotion.project"] = project(tmp)
+        ir = svc.plan([media], "youtube", request_text=case.get("request", ""), user_requirements=reqs, params={"language": "en"})
+        d = ir.doc
+        errs = svc.validate(ir).errors
+        if errs:
+            failures.append(f"IR invalid: {errs}")
+        dec = next((x for x in d["decisions"] if x["subject"] == "edit.youtube_pass"), None)
+        parts = {p["part"]: p["status"] for p in (dec or {}).get("params", {}).get("parts") or []}
+        if parts != yp["parts"]:
+            failures.append(f"parts {parts} != {yp['parts']}")
+        tools = [s["tool"] for s in d["plan"]["steps"] if s["tool"]]
+        for fragment in yp.get("no_tools_containing") or []:
+            if any(fragment in t for t in tools):
+                failures.append(f"a tool containing {fragment!r} is in the plan: {tools}")
+        for fragment in yp.get("tools_containing") or []:
+            if not any(fragment in t for t in tools):
+                failures.append(f"no tool containing {fragment!r} in the plan: {tools}")
+        op = next((o for o in d["video"]["operations"] if o["type"] == "video.measured_motion"), None)
+        if yp.get("emphasis_words") is not None:
+            trim = next(o for o in d["video"]["operations"] if o["type"] == "video.trim")
+            shift = trim["keep"][0][0]
+            got = (op or {}).get("words_data") or []
+            if len(got) != len(words) or any(abs(g["start"] - (w[0] - shift)) > 0.002 for g, w in zip(got, words)):
+                failures.append(f"the planned words are not the transcript's on the trimmed timeline (shift {shift}): {len(got)} of {len(words)}")
+            if (op or {}).get("comp") != "Emphasis" or (op or {}).get("emphasis_auto") != yp["emphasis_words"]:
+                failures.append(f"measured_motion {(op or {}).get('comp')!r} / {(op or {}).get('emphasis_auto')!r} != Emphasis / {yp['emphasis_words']!r}")
+        elif op is not None and op.get("comp") == "Emphasis":
+            failures.append("an Emphasis step is planned although none was expected")
+        if yp.get("reason_contains"):
+            part = next((p for p in (dec or {}).get("params", {}).get("parts") or [] if p["part"] == yp["reason_contains"]["part"]), {})
+            for frag in yp["reason_contains"]["text"]:
+                if frag not in part.get("reason", ""):
+                    failures.append(f"{part.get('part')} reason lacks {frag!r}")
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+    return {"case": case["name"], "ok": not failures, "failures": failures}
+
+
 def _faces_case(case: dict) -> dict:
     """ADR-090: `edit.redact_faces` → detection-skill's face tracks (the analysis kind face_tracks, through the fake `detection` process) → a CONFIRM
     video.redact_faces whose regions are the measured rectangles over their spans, executed after approval by cut / redact / broll on the fake engine;
@@ -558,6 +631,8 @@ def run_case(case: dict) -> dict:
         return _view_case(case)
     if case.get("review") is not None:   # ADR-144: self-review at the cuts of a render
         return _review_case(case)
+    if case.get("youtube_pass") is not None:   # ADR-171: the YouTube editing pass on a 5-minute talking head
+        return _youtube_pass_case(case)
     if case.get("faces") is not None:   # ADR-090: face tracks through the fake detection-skill, blurred after approval
         return _faces_case(case)
     if case.get("speakers") is not None:   # ADR-086: speaker turns through the fake diarization-skill
