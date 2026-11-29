@@ -1,0 +1,22 @@
+{
+ "name": "review_unfixable_fault_stops_after_three_rounds",
+ "review": {
+  "trim": "4.8-9.0",
+  "brain": {
+   "framing": true
+  }
+ },
+ "expect": {
+  "status": "STOPPED",
+  "rounds": 3,
+  "looks": 4,
+  "plan_version": 4,
+  "nudges_to": [
+   5.6
+  ],
+  "still_rejected": [
+   "jump_in_framing"
+  ],
+  "reason_contains": "still rejected after round 3"
+ }
+}

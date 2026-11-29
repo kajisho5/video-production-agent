@@ -52,6 +52,7 @@ from .transcript_edit import decide_transcript_edit
 from .word_cut import AI_INTENT as WORD_CUT_AI_INTENT, SUBJECT as WORD_CUT_SUBJECT, decide_word_cut
 from .semantic_delete import AI_INTENT as SEMANTIC_AI_INTENT, decide_semantic_delete
 from .chapters import AI_INTENT as CHAPTERS_AI_INTENT, decide_chapters
+from .cut_review import decide_cut_nudges
 from .shorts import AI_INTENT as SHORTS_AI_INTENT, decide_shorts
 
 # production-skill intent → decision subjects that would already execute it (measured path)
@@ -219,6 +220,11 @@ def decide(reqs: List[Requirement], intent: Intent, analysis: AnalysisResult, in
 
     # the reading of the user's brief (ADR-061): one record citing the brief and every requirement taken from it
     decide_brief(eng, reqs)
+
+    # the YouTube editing pass (ADR-161): every part, planned or not, with its reason
+    from . import youtube_pass as ytp
+    from .finishing import parse_motion_requirements
+    ytp.decide(eng, m, mg_planned=bool(parse_motion_requirements(m)))
 
     def cap_missing(skill: str) -> Optional[str]:
         """Why `skill` cannot run here (missing capabilities / no executable tool), or None; decides nothing (cap_block does)."""
@@ -830,6 +836,8 @@ def decide(reqs: List[Requirement], intent: Intent, analysis: AnalysisResult, in
     decide_word_cut(eng, m, analysis, inferences, approval_for, AI_KIND_PREFIX)
     # ---- semantic deletion (ADR-142): `edit.semantic_delete` + the AI's off-topic / repeated / flubbed cuts → one words.cut decision per cut (CONFIRM at least, protected words never without a request)
     decide_semantic_delete(eng, m, analysis, inferences, approval_for, AI_KIND_PREFIX)
+    # ---- the cut points the self-review moved (ADR-144): one CONFIRM decision each, with the measurement that confirms the fault
+    decide_cut_nudges(eng, m, analysis, approval_for)
     # ---- chapters from the transcript (ADR-137): `delivery.chapters` + the AI's segment numbers → container chapters (CONFIRM), or why not
     decide_chapters(eng, m, analysis, inferences, approval_for, AI_KIND_PREFIX, cap_block)
     # ---- a set of vertical clips (ADR-138): `shorts.count` + the AI's segment ranges → one `shorts.clip` decision per clip (CONFIRM), or why not
