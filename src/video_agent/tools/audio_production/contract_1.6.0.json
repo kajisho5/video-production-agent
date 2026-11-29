@@ -4,7 +4,7 @@
   "id": "audio-production",
   "name": "audio-production-skill",
   "package": "audio-production-skill",
-  "version": "1.5.1",
+  "version": "1.6.0",
   "kind": "execution",
   "role": "audio production (processing); not measurement, not decision",
   "description": "Deterministic audio production execution: gain, sample-accurate trim / cut, silence removal (explicit ranges), filler removal (caller-supplied word timings), fades, EBU R128 loudness normalisation, several delivery loudness versions in one run, stems (dialogue / music / effects files that sum to the mix), mix (with sidechain ducking), concat, mono/stereo/downmix, FFT noise reduction, typed dynamics (gate / compressor / limiter), speech clean-up presets, format conversion and audio extraction from video containers; typed operation graph in, validated artifacts with provenance out. Not an AI agent.",
@@ -24,7 +24,7 @@
     {
       "tool_id": "audio-production/run",
       "skill_id": "audio-production",
-      "version": "1.5.1",
+      "version": "1.6.0",
       "role": "execution",
       "description": "Execute a typed AudioProject (operation graph) and write validated audio artifacts with provenance",
       "inputs": [
@@ -47,6 +47,7 @@
         "GAIN",
         "LOUDNESS_SET",
         "MIX",
+        "MIX_AT",
         "MIX_TRACKS",
         "MONO",
         "NOISE_REDUCTION",
@@ -141,6 +142,12 @@
       "lifecycle": "EXPERIMENTAL",
       "tool_id": "audio-production/run",
       "operation": "MIX"
+    },
+    {
+      "id": "audio.mix_at",
+      "lifecycle": "EXPERIMENTAL",
+      "tool_id": "audio-production/run",
+      "operation": "MIX_AT"
     },
     {
       "id": "audio.mix_tracks",
@@ -680,6 +687,61 @@
             "additionalProperties": false
           },
           "rule": "an input index (>= 1) in at most one language; input 0 and every unnamed input are the floor of every language"
+        }
+      },
+      "tool": "ffmpeg-skill/audio",
+      "required_capabilities": [
+        "ffmpeg-skill",
+        "ffmpeg",
+        "ffprobe",
+        "encoder:pcm_s16le",
+        "filter:amix"
+      ],
+      "keeps_timeline": false,
+      "deterministic": "content_equivalent"
+    },
+    {
+      "type": "MIX_AT",
+      "description": "MIX (the same fold, levels and duration: input 0's) with each input placed at a start time on the programme's timeline, e.g. the effects of a sound-design sfx-cues cue sheet at their cue times; optional pan per input as MIX_TRACKS; no duck, no languages",
+      "inputs": {
+        "min": 2,
+        "max": 8
+      },
+      "parameters": {
+        "levels": {
+          "type": "array",
+          "required": false,
+          "description": "per-input {gain_db, mute, pan?}, aligned with inputs (omit: 0 dB, unmuted, no pan), as MIX_TRACKS (a cue's gain_db is its input's gain_db)",
+          "items": {
+            "type": "object",
+            "properties": {
+              "gain_db": {
+                "type": "number",
+                "min": -60,
+                "max": 60
+              },
+              "mute": {
+                "type": "boolean"
+              },
+              "pan": {
+                "type": "number",
+                "min": -1,
+                "max": 1
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "starts": {
+          "type": "array",
+          "required": true,
+          "description": "per-input start time in seconds on the mix's timeline, aligned with inputs (0: the input is not shifted). An input with a start above 0 is written as 16-bit PCM and shifted by round(start x its sample rate) samples of silence in this process (pcm.delay); input 0 (the programme, which sets the duration) must start at 0, and a started input must begin before the programme ends. To skip the first seconds of an effect (a cue sheet's file_offset), TRIM it first",
+          "items": {
+            "type": "number",
+            "min": 0.0,
+            "max": 86400.0
+          },
+          "rule": "one entry per input; entry 0 is 0 (input 0 is the programme)"
         }
       },
       "tool": "ffmpeg-skill/audio",
@@ -1858,12 +1920,14 @@
   "in_process": {
     "operations": [
       "AUTOMIX",
-      "MIX_TRACKS (levels[].pan)"
+      "MIX_TRACKS (levels[].pan)",
+      "MIX_AT (starts)"
     ],
     "what": "sample arithmetic in this process (Python standard library) on 16-bit PCM WAV that ffmpeg-skill/audio wrote first: AUTOMIX's gain sharing and MIX_TRACKS's constant-power pan. No process is started, no ffmpeg runs, nothing outside the work directory is written",
     "why": "ffmpeg-skill has no gain envelope and no pan flag",
     "automix_hop_seconds": 0.005,
     "automix_rule": "gain_i = level_i - power sum of every shared input's level (dB): shared gains sum to 0 dB (power); levels slew at most max_gain_rate_db_per_s / 2, so no gain moves faster than max_gain_rate_db_per_s; measurements.automix reports the measured rate, the shared gain sum, each input's open_ratio (share above -6 dB) and mean share, the held ratio and clipped samples",
+    "start_rule": "an input with starts[i] > 0 is written as 16-bit PCM (ffmpeg-skill/audio) and preceded by round(starts[i] x its sample rate) samples of silence (pcm.delay), then folded as any input",
     "pan_law": "constant power: left cos((pan + 1) pi / 4), right sin((pan + 1) pi / 4); 0 = -3.01 dB per side"
   },
   "language_tracks": {
