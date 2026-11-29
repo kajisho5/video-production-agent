@@ -14,6 +14,7 @@ from typing import Any, Dict, List
 from ..models import Request, Requirement
 from ..policy.rules import RuleSet
 from ..profiles.loader import Profile
+from . import youtube_pass as ytp
 from .microphones import AUTOMIX_KEY, AUTOMIX_PHRASES, MICS_KEY, TRACKS_KEY, TRACKS_PHRASES, preset_requirements
 
 KEYWORDS = [
@@ -73,6 +74,10 @@ def extract_requirements(request: Request, profile: Profile, rules: RuleSet) -> 
         if request.raw and rx.search(request.raw) and key not in seen:
             reqs.append(Requirement(key=key, value=value, provenance="USER", source="request-text"))
             seen.add(key)
+    # ADR-161: the YouTube editing pass (opt-in): the requirements it derives (a key the user gave stays theirs), from its key or phrase
+    for r in ytp.expand(reqs, request.raw or ""):
+        reqs.append(r)
+        seen.add(r.key)
     # ADR-134: "automix" / 「自動ミックス」 / "interpreter tracks" / 「通訳トラック」 in the request text, only for a clip whose microphones are declared
     # (without them the phrase names nothing the plan could do, and is left alone)
     if request.raw and MICS_KEY in seen:

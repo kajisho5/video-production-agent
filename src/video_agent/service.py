@@ -103,6 +103,7 @@ from .agent.thumbnail_features import PATH_KEYS as _THUMBNAIL_PATH_KEYS, thumbna
 from .agent.timeline import TIMELINE_KEY, parse_timeline_requirement
 from .agent.takes import AI_INTENT as TAKE_AI_INTENT, BEAT_KIND, REQUIREMENT_KEYS as _TAKES_REQUIREMENT_KEYS, parse_takes_requirements
 from .agent import transcript_edit as transcript_edit_task
+from .agent import youtube_pass as ytp_task
 from .agent import chapters as chapters_task
 from .agent import shorts as shorts_task
 from .agent import semantic_delete as semantic_task
@@ -2982,6 +2983,7 @@ _SWITCH_REQUIREMENT_KEYS = frozenset(   # surface (1): what a request asks for
     | {"qc"}
     | set(QC_REFERENCE_KEYS)   # ADR-058: qc.reference_video / qc.reference_metrics / qc.min_*
     | set(_TAKES_REQUIREMENT_KEYS)
+    | set(ytp_task.REQUIREMENT_KEYS)   # ADR-161: edit.youtube_pass and its refinements
     | set(word_cut_task.REQUIREMENT_KEYS)   # ADR-109: edit.word_cut and its pre / post roll
     | set(semantic_task.REQUIREMENT_KEYS)   # ADR-142: edit.semantic_delete and its kinds / protected terms / the user's instruction
     | set(edit_view_task.REQUIREMENT_KEYS)   # ADR-143: edit_view and its size / pause / images
