@@ -5381,7 +5381,7 @@ class SfxRealTests(unittest.TestCase):
         src.mkdir(parents=True, exist_ok=True)
         p = str(src / "talk.mp4")
         noise = "0.01*(random(0)*2-1)*between(t\\,3\\,296)"
-        subprocess.run(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=10", "-f", "lavfi", "-i", f"aevalsrc='{noise}':s=48000:d=299.9",
+        subprocess.run(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=10", "-f", "lavfi", "-i", f"aevalsrc='{noise}':s=48000:d=299.97",
                         "-t", "300", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-g", "20", "-c:a", "aac", "-b:a", "96k", p], check=True)
         words, segs = [], []
         for i, t in enumerate(self.NUMBERS):
@@ -5427,7 +5427,7 @@ class SfxRealTests(unittest.TestCase):
         self.assertEqual([r["tool"] for r in res].count("sound-design/sfx-cues"), 2)
         mix = [r for r in res if r["tool"] == "audio-production/run" and (r.get("data") or {}).get("operation_type") == "MIX_AT"]
         self.assertEqual(len(mix), 2)
-        mux = next(r for r in res if r["tool"] == "ffmpeg-skill/audio")
+        mux = next(r for r in res if r["tool"] == "ffmpeg-skill/audio" and str(r["output"]).endswith(".mp4"))   # the extraction before it writes the WAV
         final = mux["output"]
         pr = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", final, "-af", "bandpass=f=1000:width_type=q:w=8,silencedetect=noise=-30dB:d=0.05", "-f", "null", "-"], capture_output=True, text=True)
         starts = [float(x.split("silence_end:")[1].split("|")[0]) for x in pr.stderr.splitlines() if "silence_end:" in x]

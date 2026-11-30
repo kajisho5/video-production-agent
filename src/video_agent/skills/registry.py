@@ -463,6 +463,9 @@ def default_registry() -> SkillRegistry:
     r.register(SkillSpec("bgm_library", "1.0", "A music bed from the user's own library (declared licence, tags / mood), trimmed or looped to the mix's length; no engine",
                          {"library": "dir", "duration": "seconds"}, {"artifact": "audio"}, ["sound-design", "sound-design:LIBRARY"], "MEDIUM", True, "CONFIRM",
                          ["sound-design/library-pick"]))
+    # ADR-177: the picture's own sound as a WAV, the programme MIX_AT places the effects on (a video input's audio is checked against the container's length by audio-production)
+    r.register(SkillSpec("audio_extract", "1.0", "The picture's own sound as a WAV (the picture is dropped; ffmpeg-skill/audio with an audio output extension)",
+                         {"asset": "video"}, {"artifact": "INTERMEDIATE"}, ["ffmpeg", "ffprobe", "ffmpeg-skill"], "LOW", True, "AUTO", ["ffmpeg-skill/audio"]))
     # ADR-177: the cue sheet of the YouTube pass's sound effects: sound-design-skill sfx-cues at the plan's cut and emphasis times, from the user's licensed library
     r.register(SkillSpec("sfx_cues", "1.0", "A cue sheet of sound effects (effect, library file, start, gain) at the cut and emphasis times the plan gives, from the user's own library (declared licence)",
                          {"library": "dir", "cuts": "seconds[]", "emphasis": "seconds[]"}, {"artifact": "sfx-cues@1"}, ["sound-design", "sound-design:LIBRARY"], "MEDIUM", True, "CONFIRM",

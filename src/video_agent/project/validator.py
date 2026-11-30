@@ -26,7 +26,7 @@ from ..agent.qc_checks import check_problems as qc_check_problems
 from ..agent import blank as blank_task
 from ..agent.html_layer import SKILL as HTML_LAYER_SKILL, SUBJECT as HTML_LAYER_SUBJECT, html_layer_problems, layer_id as html_layer_id
 from ..agent.remotion import SKILL as REMOTION_SKILL, SUBJECT as REMOTION_SUBJECT, remotion_problems
-from ..agent.sfx import CUES_SKILL as SFX_CUES_SKILL, MIX_SKILL as SFX_MIX_SKILL, SUBJECT as SFX_SUBJECT, sfx_problems   # ADR-177
+from ..agent.sfx import CUES_SKILL as SFX_CUES_SKILL, EXTRACT_SKILL as SFX_EXTRACT_SKILL, MIX_SKILL as SFX_MIX_SKILL, SUBJECT as SFX_SUBJECT, sfx_problems   # ADR-177
 from ..agent.microphones import AUTOMIX_SKILL, EXTRACT_SKILL as MIC_EXTRACT_SKILL, TRACKS_SKILL, automix_problems
 from ..agent.takes import AUDIO_MUX_SKILL
 from ..agent.bgm import BGM_INPUT, SUBJECT as BGM_SUBJECT, bgm_problems, skill_of as bgm_skill_of
@@ -1318,7 +1318,7 @@ def validate_ir(ir: ProjectIR, caps: Optional[Dict[str, Any]] = None, check_path
             rep.errors.append(f"{op['type']} on {op['asset']} has no plan step")
         if op["type"] == SFX_SUBJECT:   # ADR-177: the cue sheet and the mix of each chunk, then the mux
             from ..agent.takes import AUDIO_MUX_SKILL
-            for sk in (SFX_CUES_SKILL, SFX_MIX_SKILL, AUDIO_MUX_SKILL):
+            for sk in (SFX_EXTRACT_SKILL, SFX_CUES_SKILL, SFX_MIX_SKILL, AUDIO_MUX_SKILL):
                 if (sk, op["asset"]) not in step_keys:
                     rep.errors.append(f"{op['type']} on {op['asset']}: {sk} has no plan step")
         if op["type"] == FACE_SUBJECT:   # ADR-090: the cut, the redacts and the composite each have their step

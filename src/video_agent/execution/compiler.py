@@ -28,7 +28,7 @@ from ..agent.nle import MODES as NLE_MODES
 from ..agent.image_prepare import prepare_chain, prepared_id
 from ..agent.documents import SKILL as DOCUMENT_SKILL, TOOL_NAME as DOCUMENT_TOOL_NAME
 from ..agent.html_layer import PARAMS as HTML_LAYER_PARAMS, SKILL as HTML_LAYER_SKILL, SUBJECT as HTML_LAYER_SUBJECT, TOOL as HTML_LAYER_TOOL, layer_id as html_layer_id
-from ..agent.sfx import CUES_SKILL as SFX_CUES_SKILL, MIX_SKILL as SFX_MIX_SKILL, SUBJECT as SFX_SUBJECT
+from ..agent.sfx import CUES_SKILL as SFX_CUES_SKILL, EXTRACT_SKILL as SFX_EXTRACT_SKILL, MIX_SKILL as SFX_MIX_SKILL, SUBJECT as SFX_SUBJECT
 from ..agent.remotion import FILE_KEYS as REMOTION_FILE_KEYS, PARAMS as REMOTION_PARAMS, SKILL as REMOTION_SKILL, SUBJECT as REMOTION_SUBJECT
 from ..tools.remotion.adapter import render_name as remotion_render_name
 from ..agent.bgm import BGM_INPUT, SUBJECT as BGM_SUBJECT, TOOL_NAMES as BGM_TOOL_NAMES, skill_of as bgm_skill_of
@@ -559,7 +559,10 @@ def compile_ir(ir: ProjectIR, job_dir: str, tool_versions: Optional[Dict[str, st
             paths[lib_id], keys[lib_id] = op["library"], ""
             lib_fp = source_fingerprint({"path": str(Path(op["library"]) / "sound-library.json"), "technical": {"file": _stat(str(Path(op["library"]) / "sound-library.json"))}})
             cur_in = st["current"]
-            mixed = cur_in
+            mixed = f"{subject}_sfx_audio"   # the picture's own sound as a WAV: what the effects are placed on
+            paths[mixed] = str(out_dir / f"{st['stem']}_sfx_audio.wav")
+            etool = tool_for(SFX_EXTRACT_SKILL, subject)
+            add(etool, {"input": cur_in, "output": mixed}, [cur_in], [mixed], ids, st["fp"], skill=SFX_EXTRACT_SKILL)
             for k, ch in enumerate(op["chunks"]):
                 sheet, mixed_out = f"{subject}_sfx_cues_{k}", f"{subject}_sfx_mix_{k}"
                 paths[sheet] = str(out_dir / f"cues_{k}.json")

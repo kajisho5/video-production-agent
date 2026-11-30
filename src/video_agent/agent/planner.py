@@ -15,7 +15,7 @@ from .editing import (AI_OP, CONDENSE_KEEP_LABEL, CONDENSE_OP, CONDENSE_SKILL, C
                       IMAGE_INSERT_OP, IMAGE_INSERT_SKILL, IMAGE_JOIN_SKILL, OPERATIONS, PROGRAMME, SINGLE_SOURCE_ORDER, TRIM_OP, TRIM_SKILL, concat_fps, concat_segments, input_rate, ir_operation, programme_rate,
                       kept_duration)
 from .image_insert import still_frame
-from .sfx import CUES_SKILL as SFX_CUES_SKILL, MIX_SKILL as SFX_MIX_SKILL, MAX_CHUNKS as SFX_MAX_CHUNKS, SUBJECT as SFX_SUBJECT, chunks_of as sfx_chunks, events_of as sfx_events, ir_sfx
+from .sfx import CUES_SKILL as SFX_CUES_SKILL, EXTRACT_SKILL as SFX_EXTRACT_SKILL, MIX_SKILL as SFX_MIX_SKILL, MAX_CHUNKS as SFX_MAX_CHUNKS, SUBJECT as SFX_SUBJECT, chunks_of as sfx_chunks, events_of as sfx_events, ir_sfx
 from .remotion import DATA_KEYS as REMOTION_DATA_KEYS, LAYERS_SCHEMA as REMOTION_LAYERS_SCHEMA, PARAMS as REMOTION_PARAMS, SKILL as REMOTION_SKILL, SUBJECT as REMOTION_SUBJECT, delivered_words
 from .html_layer import PARAMS as HTML_LAYER_PARAMS, SKILL as HTML_LAYER_SKILL, SUBJECT as HTML_LAYER_SUBJECT, layer_id as html_layer_id
 from .documents import SKILL as DOCUMENT_SKILL, SUBJECT as DOCUMENT_SUBJECT
@@ -582,7 +582,12 @@ def build_plan(decisions: List[Decision], analysis: AnalysisResult, tools: Dict[
                 op = ir_sfx(subject, current_of[subject], sd.params["library"], chunks, [sd.id])
                 op["temporal_scope"] = {"start": round(scope["start"], 3), "end": round(scope["end"], 3)}
                 video_ops.append(op)
-                prev_step, mixed = last_of.get(subject), current_of[subject]
+                order += 1
+                ex = ProductionStep(id=f"step_sfx_audio_{subject}", order=order, skill=SFX_EXTRACT_SKILL, tool=tool_for(SFX_EXTRACT_SKILL), inputs=[current_of[subject]],
+                                    params={"asset": subject, "video": current_of[subject]}, outputs=[f"{subject}_sfx_audio"], depends_on=[last_of[subject]] if last_of.get(subject) else [],
+                                    evidence=evidence_of([sd.id]), decision_ids=[sd.id], decision_id=sd.id, temporal_scope=scope)
+                steps.append(ex)
+                prev_step, mixed = ex.id, f"{subject}_sfx_audio"
                 for k, ch in enumerate(chunks):
                     order += 1
                     cs = ProductionStep(id=f"step_sfx_cues_{subject}_{k}", order=order, skill=SFX_CUES_SKILL, tool=tool_for(SFX_CUES_SKILL), inputs=[],

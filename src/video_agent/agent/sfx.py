@@ -3,6 +3,8 @@
     `--set edit.youtube_pass=true edit.youtube_pass.sfx=true edit.youtube_pass.sfx_library=<a sound-design library of the user's own effects>`
       (or the request's words 「効果音」 / "sound effects" with the pass, and the library)
     → TRANSFORM `video.sfx` (approval floor CONFIRM) → IR `video.sfx {asset, input, output, library, chunks: [{cuts, emphasis}]}`
+    → the picture's own sound as a WAV (`audio_extract`: audio-production checks a video input's audio against the container's length, and a cut picture's two
+      differ by up to 0.2 s, measured: the extraction gives MIX_AT a plain audio file)
     → per chunk of at most 7 events: step `sfx_cues` (sound-design/sfx-cues: the cue sheet, its effect files copied beside it) and step `audio_mix_at`
       (audio-production MIX_AT: the programme's sound, then each cue's file at its start with its gain; read from the sheet when the step runs)
     → one `audio_mux` (the picture stream-copied, the mixed sound under it), the picture's new current.
@@ -28,7 +30,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from ..models import Requirement
 
 SUBJECT = "video.sfx"
-CUES_SKILL, MIX_SKILL = "sfx_cues", "audio_mix_at"
+CUES_SKILL, MIX_SKILL, EXTRACT_SKILL = "sfx_cues", "audio_mix_at", "audio_extract"
 LIBRARY_KEY = "edit.youtube_pass.sfx_library"
 APPROVAL_KEY = ("video.sfx.approval", "CONFIRM")
 PER_CALL = 7            # MIX_AT: 8 inputs with the programme
@@ -147,5 +149,5 @@ def decide_sfx(eng: Any, m: Dict[str, Requirement], subjects: List[Tuple[str, Li
                    confidence=1.0, evidence=ev, risk="MEDIUM", approval=approval_for(SUBJECT, floor="CONFIRM"), provenance="USER",
                    params={"asset_id": subject, "library": library}, requirements=reqs, serves_intent=None)
     from .takes import AUDIO_MUX_SKILL
-    for sk in (CUES_SKILL, MIX_SKILL, AUDIO_MUX_SKILL):
+    for sk in (EXTRACT_SKILL, CUES_SKILL, MIX_SKILL, AUDIO_MUX_SKILL):
         cap_block(sk, f"capability.{sk}")

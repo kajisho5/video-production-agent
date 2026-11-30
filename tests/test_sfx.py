@@ -137,10 +137,11 @@ class PlanTests(_Base):
         self.assertEqual(len(op["chunks"]), 1)
         for got, want in zip(op["chunks"][0]["emphasis"], (3.8, 8.0)):   # the start of each number, on the trimmed picture
             self.assertAlmostEqual(got, want - shift, delta=0.002)
-        steps = [s for s in d["plan"]["steps"] if s["skill"] in ("sfx_cues", "audio_mix_at") or s["id"].startswith("step_sfx_mux")]
-        self.assertEqual([(s["skill"], s["tool"]) for s in steps], [("sfx_cues", "sound-design/sfx-cues"), ("audio_mix_at", "audio-production/run"), ("audio_mux", "ffmpeg-skill/audio")])
+        steps = [s for s in d["plan"]["steps"] if s["skill"] in ("audio_extract", "sfx_cues", "audio_mix_at") or s["id"].startswith("step_sfx_mux")]
+        self.assertEqual([(s["skill"], s["tool"]) for s in steps], [("audio_extract", "ffmpeg-skill/audio"), ("sfx_cues", "sound-design/sfx-cues"), ("audio_mix_at", "audio-production/run"),
+                                                                    ("audio_mux", "ffmpeg-skill/audio")])
         order = [s["skill"] for s in d["plan"]["steps"]]
-        self.assertLess(order.index("sfx_cues"), order.index("audio_mix_at")); self.assertLess(order.index("audio_mix_at"), len(order) - order[::-1].index("audio_mux") - 1 + 1)
+        self.assertLess(order.index("audio_extract"), order.index("sfx_cues")); self.assertLess(order.index("sfx_cues"), order.index("audio_mix_at"))
 
     def test_a_request_without_sound_effect_words_plans_none(self):
         svc = self.service()
@@ -177,12 +178,14 @@ class CompileAndRenderTests(_Base):
     def test_the_operations_and_the_cue_sheet_reaches_the_mix(self):
         svc, ir = self.plan()
         ops, paths = compile_ir(ir, str(Path(self.tmp) / "job"))
-        names = [(o.tool, o.args.get("operation") or "") for o in ops if o.tool in ("sound-design/sfx-cues", "audio-production/run") or o.args.get("replace")]
-        self.assertEqual(names, [("sound-design/sfx-cues", ""), ("audio-production/run", "MIX_AT"), ("ffmpeg-skill/audio", "")])
+        names = [(o.tool, o.args.get("operation") or "") for o in ops if o.tool in ("sound-design/sfx-cues", "audio-production/run") or o.args.get("replace") or any(x.endswith("_sfx_audio") for x in o.outputs)]
+        self.assertEqual(names, [("ffmpeg-skill/audio", ""), ("sound-design/sfx-cues", ""), ("audio-production/run", "MIX_AT"), ("ffmpeg-skill/audio", "")])
+        extract = next(o for o in ops if any(x.endswith("_sfx_audio") for x in o.outputs))
+        self.assertEqual(sorted(extract.args), ["input", "output"], "the picture's own sound, whole: no channel, no mono")
         cues = next(o for o in ops if o.tool == "sound-design/sfx-cues")
         self.assertEqual((cues.args["cuts"], len(cues.args["emphasis"])), ([], 2))
         mix = next(o for o in ops if o.args.get("operation") == "MIX_AT")
-        self.assertEqual((mix.args["cue_sheet"], mix.inputs[1]), (cues.outputs[0], cues.outputs[0]), "the sheet is read when the step runs")
+        self.assertEqual((mix.args["cue_sheet"], mix.inputs[1], mix.args["input"]), (cues.outputs[0], cues.outputs[0], extract.outputs[0]), "the sheet is read when the step runs")
         mux = next(o for o in ops if o.args.get("replace"))
         self.assertEqual(mux.args["replace"], mix.outputs[0])
 
