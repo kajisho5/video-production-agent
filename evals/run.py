@@ -207,6 +207,16 @@ def _blank_briefs_case(case: dict) -> dict:
     return {"case": case["name"], "ok": not failures, "failures": failures}
 
 
+def on_trimmed(keep: list, t: float) -> float:
+    """A source time on the picture the trim's kept ranges make (the delivered timeline of a plan with no retime)."""
+    acc = 0.0
+    for a_, b_ in keep:
+        if a_ <= t <= b_:
+            return round(acc + t - a_, 3)
+        acc += b_ - a_
+    return round(acc, 3)
+
+
 def _youtube_pass_case(case: dict) -> dict:
     """ADR-171 (roadmap step 27): the YouTube editing pass on a 5-minute talking-head fixture (a fake file carrying its speech as segments and timed words, a motion
     graphic so the end-screen area has something to guard, a Remotion project installed by the user, a fake remotion-ffmpeg-skill): which of the five parts the plan
@@ -217,8 +227,9 @@ def _youtube_pass_case(case: dict) -> dict:
     from video_agent.tools.remotion.adapter import PINNED_CONTRACT_PATH
     yp = case["youtube_pass"]
     clear_modes()
-    saved = {k: os.environ.get(k) for k in MODES}
-    for k in MODES:
+    from test_face_redaction import MODES as DET_MODES
+    saved = {k: os.environ.get(k) for k in tuple(MODES) + tuple(DET_MODES)}
+    for k in tuple(MODES) + tuple(DET_MODES):
         os.environ.pop(k, None)
     os.environ["FAKE_RF_PIN"] = str(PINNED_CONTRACT_PATH)
     tmp = os.path.realpath(tempfile.mkdtemp())
@@ -232,18 +243,29 @@ def _youtube_pass_case(case: dict) -> dict:
             for k, w in enumerate(toks):
                 words.append([round(t0 + 0.4 * k, 3), round(t0 + 0.4 * k + 0.35, 3), (" " if k else "") + w])
             segs.append([t0, round(words[-1][1], 3), " ".join(toks)])
+        silences = [[0.0, 3.0], [296.0, None]]
+        if yp.get("pauses"):   # ADR-179: a measured pause after every n-th sentence (about 5 s of silence between two sentences): the cut points the zoom alternates on
+            n = int(yp["pauses"])
+            silences = [[0.0, 3.0]] + [[round(segs[i][1] + 0.3, 3), round(segs[i + 1][0] - 0.3, 3)] for i in range(len(segs) - 1) if i % n == n - 1] + [[296.0, None]]
+        extra_caps: dict = {}
+        if yp.get("faces"):   # ADR-179: detection-skill's face boxes through the fake `detection` process: a face on screen the whole talk
+            from test_face_redaction import det_adapter, det_capabilities
+            extra_caps = det_capabilities(lambda: det_adapter(tmp))
         if yp.get("sfx_library"):   # ADR-177: the user's own effects library, a fake sound-design-skill (sfx-cues), audio-production with MIX_AT
             from pipeline_harness import AUDIO_PRODUCTION_CAPS
             from test_bgm import sd_adapter, sd_capabilities
             from test_sfx import effects_library
-            caps = RfCaps({**rf_capabilities(tmp), **sd_capabilities(lambda: sd_adapter(tmp))}, extra=AUDIO_PRODUCTION_CAPS + ["audio-production:MIX_AT"])
+            caps = RfCaps({**rf_capabilities(tmp), **sd_capabilities(lambda: sd_adapter(tmp)), **extra_caps}, extra=AUDIO_PRODUCTION_CAPS + ["audio-production:MIX_AT"])
             svc = pipeline_service(tmp, caps=caps)
             svc._adapter.register(sd_adapter(tmp))
         else:
-            svc = pipeline_service(tmp, caps=RfCaps(rf_capabilities(tmp)))
+            svc = pipeline_service(tmp, caps=RfCaps({**rf_capabilities(tmp), **extra_caps}))
         svc._adapter.register(rf_adapter(tmp))
+        if yp.get("faces"):
+            svc._adapter.register(det_adapter(tmp))
         svc.adapter([])
-        media = fake_media(tmp, duration=300.0, segments=segs, words=words, silences=[[0.0, 3.0], [296.0, None]])
+        media = fake_media(tmp, duration=300.0, segments=segs, words=words, silences=silences,
+                           **({"faces": [{"start": 0.0, "end": 300.0, "box": [500.0, 200.0, 200.0, 240.0]}]} if yp.get("faces") else {}))
         reqs = dict(case.get("requirements") or {})
         if yp.get("sfx_library"):
             reqs["edit.youtube_pass.sfx_library"] = effects_library(tmp, name="lib")
@@ -270,7 +292,7 @@ def _youtube_pass_case(case: dict) -> dict:
             trim = next(o for o in d["video"]["operations"] if o["type"] == "video.trim")
             shift = trim["keep"][0][0]
             got = (op or {}).get("words_data") or []
-            if len(got) != len(words) or any(abs(g["start"] - (w[0] - shift)) > 0.002 for g, w in zip(got, words)):
+            if len(got) != len(words) or any(abs(g["start"] - on_trimmed(trim["keep"], w[0])) > 0.002 for g, w in zip(got, words)):
                 failures.append(f"the planned words are not the transcript's on the trimmed timeline (shift {shift}): {len(got)} of {len(words)}")
             if (op or {}).get("comp") != "Emphasis" or (op or {}).get("emphasis_auto") != yp["emphasis_words"]:
                 failures.append(f"measured_motion {(op or {}).get('comp')!r} / {(op or {}).get('emphasis_auto')!r} != Emphasis / {yp['emphasis_words']!r}")
@@ -281,7 +303,7 @@ def _youtube_pass_case(case: dict) -> dict:
             want = [w[0] for w in words if any(ch.isdigit() for ch in w[2])]
             trim_ = next(o for o in d["video"]["operations"] if o["type"] == "video.trim")
             got_t = sorted(t for c in (sx or {}).get("chunks") or [] for t in c["emphasis"])
-            if sx is None or len(got_t) != len(want) or any(abs(g - (w - trim_["keep"][0][0])) > 0.002 for g, w in zip(got_t, want)):
+            if sx is None or len(got_t) != len(want) or any(abs(g - on_trimmed(trim_["keep"], w)) > 0.002 for g, w in zip(got_t, want)):
                 failures.append(f"the effects are not at the transcript's numbers on the trimmed timeline: {got_t} of {want}")
             if [len(c["cuts"]) + len(c["emphasis"]) for c in (sx or {}).get("chunks") or []] != yp["sfx"]["chunks"]:
                 failures.append(f"chunks {[len(c['cuts']) + len(c['emphasis']) for c in (sx or {}).get('chunks') or []]} != {yp['sfx']['chunks']}")
@@ -292,6 +314,21 @@ def _youtube_pass_case(case: dict) -> dict:
                 failures.append("the mixed sound is not put under the picture with exactly one audio_mux")
             if not any(x["subject"] == "video.sfx" and x["type"] == "TRANSFORM" and x["approval"] == "CONFIRM" for x in d["decisions"]):
                 failures.append("no CONFIRM video.sfx decision")
+        if yp.get("punch_in") is not None:   # ADR-179 / ADR-180: the zoom ranges are the plan's own segments (every second one), on the measured face box
+            pi = next((o for o in d["video"]["operations"] if o["type"] == "video.punch_in"), None)
+            keep = next(o for o in d["video"]["operations"] if o["type"] == "video.trim")["keep"]
+            starts = [0.0]
+            for a_, b_ in keep:
+                starts.append(round(starts[-1] + b_ - a_, 3))
+            want_r = [[starts[i], starts[i + 1]] for i in range(1, len(starts) - 1, 2)]
+            got_r = [[r["start"], r["end"]] for r in (pi or {}).get("ranges") or []]
+            if len(keep) != yp["punch_in"]["segments"] or got_r != want_r or len(got_r) != yp["punch_in"]["ranges"]:
+                failures.append(f"punch-in ranges {got_r} are not every second segment of the {len(keep)} {want_r} (expected {yp['punch_in']})")
+            if any(r["subject"] != {"x": 500, "y": 200, "width": 200, "height": 240} for r in (pi or {}).get("ranges") or []):
+                failures.append(f"a zoom is not on the measured face box: {(pi or {}).get('ranges')}")
+            k_steps = [s_ for s_ in d["plan"]["steps"] if s_["skill"] == "video_punch_in"]
+            if len(k_steps) != yp["punch_in"]["ranges"] or not any(x["subject"] == "video.punch_in" and x["type"] == "TRANSFORM" and x["approval"] == "CONFIRM" for x in d["decisions"]):
+                failures.append(f"{len(k_steps)} punch-in step(s) / no CONFIRM video.punch_in decision")
         if yp.get("reason_contains"):
             part = next((p for p in (dec or {}).get("params", {}).get("parts") or [] if p["part"] == yp["reason_contains"]["part"]), {})
             for frag in yp["reason_contains"]["text"]:

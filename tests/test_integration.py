@@ -5439,3 +5439,124 @@ class SfxRealTests(unittest.TestCase):
         for g, w in zip(got, planned):
             self.assertAlmostEqual(g, w, delta=0.03, msg=f"effect starts at {g:.3f} s, the plan gave {w:.3f} s")
         self.assertAlmostEqual(durs["audio"], durs["video"], delta=0.15, msg=durs)   # `audio --replace` leaves the audio up to 0.1 s past the picture (measured 0.0 to 0.1 s over the ffmpeg-skill legs)
+
+
+class SpeakerPunchInRealTests(unittest.TestCase):
+    """ADR-179 / ADR-180 (roadmap step 27, punch-in on the speaker) on the real Skills: detection-skill's YuNet measures the face in a 24-second talking head (a public-domain
+    portrait on a grey picture, speech as a quiet noise bed in three stretches with two pauses of 2.6 s), the plan zooms the second of its three segments between the cuts
+    on the face box, video-editing-skill PUNCH_IN renders it, and decoded frames are measured: inside the range the picture is the trimmed picture's window (a crop of 1/scale
+    of the frame centred on the box, scaled back) to within a few grey levels, outside it the picture is the trimmed picture's own, and the frame size is unchanged. With two
+    faces on screen at every sample the segment is skipped by name (which one speaks is not measured). Recognition is the fake process reading sidecar segments (CI has no ASR
+    model); detection, the silence measurement, the cut and PUNCH_IN are real. The portrait is detection-skill's own public-domain fixture; the mouths are not animated."""
+
+    SPEECH = ((0.8, 6.8), (9.4, 15.4), (18.0, 23.2))
+
+    @classmethod
+    def setUpClass(cls):
+        from video_agent.tools.detection import locate_detection
+        cls.det = locate_detection()
+        cls.tmp = os.path.realpath(tmp_dir(cls, prefix="va_spi_"))
+
+    def setUp(self):
+        if not self.det:
+            self.skipTest("needs a detection-skill checkout (VIDEO_AGENT_DETECTION_DIR)")
+        if not os.environ.get("DETECTION_MODELS_DIR"):
+            self.skipTest("needs the YuNet model file in DETECTION_MODELS_DIR")
+        if not (shutil.which("ffmpeg") and locate_ffmpeg_skill()):
+            self.skipTest("needs ffmpeg and ffmpeg-skill")
+        if not os.environ.get("VIDEO_AGENT_VIDEO_EDITING_DIR"):
+            self.skipTest("needs a video-editing-skill checkout (VIDEO_AGENT_VIDEO_EDITING_DIR)")
+
+    def _fixture(self, name: str, faces: int) -> str:
+        face = Path(self.det.root) / "tests" / "fixtures" / "astronaut.jpg"
+        self.assertTrue(face.is_file(), face)
+        src = Path(self.tmp) / "src"
+        src.mkdir(parents=True, exist_ok=True)
+        p = str(src / name)
+        noise = "0.01*(random(0)*2-1)*(" + "+".join(f"between(t\\,{a}\\,{b})" for a, b in self.SPEECH) + ")"
+        if faces == 1:
+            graph, extra = "[0][1]overlay=384:104:shortest=1[v]", []
+        else:   # the same portrait twice (one mirrored), side by side: two faces on screen at every sample
+            graph, extra = "[2:v]hflip[b];[0][1]overlay=80:104:shortest=1[t1];[t1][b]overlay=688:104:shortest=1[v]", ["-loop", "1", "-framerate", "25", "-i", str(face)]
+        subprocess.run(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=0x202020:s=1280x720:r=25:d=24", "-loop", "1", "-framerate", "25", "-i", str(face),
+                        *extra, "-f", "lavfi", "-i", f"aevalsrc='{noise}':s=48000:d=24", "-filter_complex", graph, "-map", "[v]", "-map", f"{2 + bool(extra)}:a", "-t", "24",
+                        "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-g", "25", "-c:a", "aac", "-b:a", "96k", p], check=True)
+        segs = [[round(a + 0.1, 3), round(b - 0.1, 3), f"part {i + 1} of the talk"] for i, (a, b) in enumerate(self.SPEECH)]
+        Path(p + ".segments.json").write_text(json.dumps(segs), encoding="utf-8")
+        return p
+
+    def _plan(self, media: str, ws: str):
+        svc = TakeCrossfadeRealTests._service(self, ws)
+        caps = svc.caps.resolve()
+        for need in ("detection:FACES", "video-editing"):
+            if caps.get(need) is None or caps[need].status != "AVAILABLE":
+                self.skipTest(f"needs {need}: {getattr(caps.get(need), 'detail', 'not resolved')[:160]}")
+        ir = svc.plan([media], "generic", user_requirements={"edit.youtube_pass": True}, kinds=["transcript"], params={"language": "en", "offline": True})
+        self.assertEqual(svc.validate(ir).errors, [], ir.doc["plan"]["summary"])
+        return svc, ir
+
+    @staticmethod
+    def _grey(path: str, t: float, vf: str = "") -> bytes:
+        out = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-ss", str(t), "-i", path, "-frames:v", "1", *(["-vf", vf] if vf else []), "-pix_fmt", "gray", "-f", "rawvideo", "-"],
+                             check=True, capture_output=True).stdout
+        assert len(out) == 1280 * 720, len(out)
+        return out
+
+    def test_the_zoom_lands_on_the_face_in_the_second_segment(self):
+        media = self._fixture("one_face.mp4", 1)
+        svc, ir = self._plan(media, str(Path(self.tmp) / "ws1"))
+        d = ir.doc
+        pi = next(o for o in d["video"]["operations"] if o["type"] == "video.punch_in")
+        keep = next(o for o in d["video"]["operations"] if o["type"] == "video.trim")["keep"]
+        self.assertEqual(len(keep), 3, keep)   # the two pauses are cut points (CONFIRM, applied with the approval)
+        first = keep[0][1] - keep[0][0]
+        self.assertEqual(len(pi["ranges"]), 1, pi)
+        rg = pi["ranges"][0]
+        self.assertAlmostEqual(rg["start"], first, delta=0.002)
+        self.assertAlmostEqual(rg["end"], first + keep[1][1] - keep[1][0], delta=0.002)
+        box = rg["subject"]   # the portrait sits at (384, 104); YuNet's face box inside it was measured as (177.9, 62.7, 90.9, 113.8) on the 512-pixel image
+        self.assertTrue(abs(box["x"] - (384 + 178)) <= 12 and abs(box["y"] - (104 + 63)) <= 12 and 70 <= box["width"] <= 130 and 90 <= box["height"] <= 150, box)
+        part = next(p for x in d["decisions"] if x["subject"] == "edit.youtube_pass" for p in x["params"]["parts"] if p["part"] == "punch_in")
+        self.assertEqual((part["status"], part["ranges"], part["segments"]), ("planned", [[rg["start"], rg["end"]]], 3))
+        dec = next(x for x in d["decisions"] if x["subject"] == "video.punch_in")
+        self.assertEqual((dec["type"], dec["approval"]), ("TRANSFORM", "CONFIRM"))
+        p = str(Path(svc.workspace) / "spi.json"); save_ir(ir, p)
+        out = svc.render(load_ir(p), p, approve=["all"])
+        self.assertEqual(out.get("status"), "COMPLETED", json.dumps(out)[:2500])
+        res = out["execution"]["results"]
+        trimmed = next(r["output"] for r in res if r["tool"] == "ffmpeg-skill/cut")
+        zoomed = next(r["output"] for r in res if r["tool"] == "video-editing/punch_in")
+        self.assertEqual([r["tool"] for r in res].count("video-editing/punch_in"), 1)
+        sizes = {f: json.loads(subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height:format=duration", "-of", "json", f],
+                                              capture_output=True, text=True, check=True).stdout) for f in (trimmed, zoomed)}
+        self.assertEqual([(s["streams"][0]["width"], s["streams"][0]["height"]) for s in sizes.values()], [(1280, 720)] * 2, "the frame size is unchanged")
+        self.assertAlmostEqual(float(sizes[zoomed]["format"]["duration"]), float(sizes[trimmed]["format"]["duration"]), delta=0.15, msg="the duration is unchanged")
+        scale = pi["scale"]
+        w, h = round(1280 / scale), round(720 / scale)
+        x0 = min(max(0, round(box["x"] + box["width"] / 2 - w / 2)), 1280 - w)
+        y0 = min(max(0, round(box["y"] + box["height"] / 2 - h / 2)), 720 - h)
+        t_in, t_out = (rg["start"] + rg["end"]) / 2, [rg["start"] / 2, (rg["end"] + float(sizes[trimmed]["format"]["duration"])) / 2]
+        diff = lambda a, b: sum(abs(x - y) for x, y in zip(a, b)) / len(a)
+        a_in, b_in = self._grey(trimmed, t_in), self._grey(zoomed, t_in)
+        expected = self._grey(trimmed, t_in, f"crop={w}:{h}:{x0}:{y0},scale=1280:720:flags=bicubic")
+        d_zoom, d_plain = diff(expected, b_in), diff(a_in, b_in)
+        d_out = [diff(self._grey(trimmed, t), self._grey(zoomed, t)) for t in t_out]
+        print(f"PUNCH-IN: range {rg['start']:.3f}-{rg['end']:.3f} s on box {box}; inside it the frame differs from the expected x{scale:g} window by {d_zoom:.2f} grey levels "
+              f"and from the unzoomed frame by {d_plain:.2f}; outside it differs from the trimmed picture by {[round(x, 2) for x in d_out]}")
+        self.assertLess(d_zoom, 3.0, "inside the range the picture is the window of the trimmed picture")
+        self.assertGreater(d_plain, 10.0, "and it is not the unzoomed picture")
+        for v in d_out:
+            self.assertLess(v, 2.0, "outside the range the picture is the trimmed picture's own")
+
+    def test_two_faces_on_screen_are_not_zoomed(self):
+        media = self._fixture("two_faces.mp4", 2)
+        svc, ir = self._plan(media, str(Path(self.tmp) / "ws2"))
+        d = ir.doc
+        self.assertFalse([o for o in d["video"]["operations"] if o["type"] == "video.punch_in"], "no zoom is made when which face speaks is not measured")
+        self.assertFalse([s for s in d["plan"]["steps"] if s["skill"] == "video_punch_in"])
+        part = next(p for x in d["decisions"] if x["subject"] == "edit.youtube_pass" for p in x["params"]["parts"] if p["part"] == "punch_in")
+        self.assertEqual((part["status"], part["ranges"], len(part["skipped"])), ("not_planned", [], 1), part)
+        self.assertIn("two faces are on screen", part["skipped"][0]["why"])
+        obs = next(o for o in d["analysis"]["observations"] if o["kind"] == "face_tracks")
+        print(f"PUNCH-IN two faces: {len(obs['data']['tracks'])} track(s) measured; skipped: {part['skipped']}")
+        self.assertGreaterEqual(len(obs["data"]["tracks"]), 2)

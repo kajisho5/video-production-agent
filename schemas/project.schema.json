@@ -2185,8 +2185,9 @@
      "minimum": 0
     },
     "scale": {
-     "type": "integer",
-     "minimum": 1
+     "type": "number",
+     "minimum": 1,
+     "description": "video.overlay: a whole number (checked when edit.overlay.scale is read); video.punch_in: the zoom, above 1 and at most 4 (ADR-179: it was an integer here, so a zoom of 1.25 could not be written)"
     },
     "opacity": {
      "type": "number",
@@ -2620,6 +2621,58 @@
       }
      },
      "additionalProperties": false
+    },
+    "ranges": {
+     "type": "array",
+     "minItems": 1,
+     "description": "ADR-179: video.punch_in in its multi-range form (the YouTube pass): each range with its own box, one shared scale; no start / end / subject on the operation then",
+     "items": {
+      "type": "object",
+      "required": [
+       "start",
+       "end",
+       "subject"
+      ],
+      "properties": {
+       "start": {
+        "type": "number",
+        "minimum": 0
+       },
+       "end": {
+        "type": "number",
+        "minimum": 0
+       },
+       "subject": {
+        "type": "object",
+        "required": [
+         "x",
+         "y",
+         "width",
+         "height"
+        ],
+        "properties": {
+         "x": {
+          "type": "integer",
+          "minimum": 0
+         },
+         "y": {
+          "type": "integer",
+          "minimum": 0
+         },
+         "width": {
+          "type": "integer",
+          "minimum": 1
+         },
+         "height": {
+          "type": "integer",
+          "minimum": 1
+         }
+        },
+        "additionalProperties": false
+       }
+      },
+      "additionalProperties": false
+     }
     },
     "stinger": {
      "type": "string"

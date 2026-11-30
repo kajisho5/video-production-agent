@@ -80,7 +80,9 @@ OPERATIONS: Dict[str, Dict[str, Any]] = {
     # ADR-062: video-editing-skill ROTATE (0.3.0): a clockwise turn of 90 / 180 / 270 and / or a mirror; nothing scaled or cut
     "video.rotate":  {"skill": "video_rotate",  "tool": "video-editing/rotate",  "params": ("degrees", "flip"), "risk": "LOW"},
     # ADR-099: video-editing-skill 0.5.0 PUNCH_IN: a hard cut in to a zoom (scale) on the user's subject box for [start, end], the frame kept
-    PUNCH_IN_OP:     {"skill": "video_punch_in", "tool": "video-editing/punch_in", "params": ("start", "end", "scale", "subject"), "risk": "MEDIUM"},
+    # ADR-179: `ranges` [{start, end, subject}] is the multi-range form (the YouTube pass's zoom at a share of the cuts): one scale, each range with its own box; the
+    # single-range form (start / end / subject, the user's edit.punch_in) is unchanged
+    PUNCH_IN_OP:     {"skill": "video_punch_in", "tool": "video-editing/punch_in", "params": ("start", "end", "scale", "subject", "ranges"), "risk": "MEDIUM"},
     "video.reverse": {"skill": "video_reverse", "tool": "video-editing/reverse", "params": (), "risk": "MEDIUM"},
     "video.freeze":  {"skill": "video_freeze",  "tool": "video-editing/freeze",  "params": ("hold", "at"), "risk": "MEDIUM"},
     "video.speed":   {"skill": "video_speed",   "tool": "video-editing/speed",   "params": ("factor",), "risk": "MEDIUM"},

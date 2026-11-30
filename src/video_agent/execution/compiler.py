@@ -516,6 +516,19 @@ def compile_ir(ir: ProjectIR, job_dir: str, tool_versions: Optional[Dict[str, st
                     img_id = prep_id
                 refs["image"] = img_id
                 inputs.append(img_id)
+            if op["type"] == "video.punch_in" and op.get("ranges"):   # ADR-179: one PUNCH_IN call per range, each on the last one's result; the operation's output is the last
+                rgs = op["ranges"]
+                cur = st["current"]
+                for k, rg in enumerate(rgs, start=1):
+                    k_out = out_id if k == len(rgs) else f"{out_id}_{k}"
+                    if k_out != out_id:
+                        paths[k_out] = str(job / "ops" / f"{st['stem']}_{st['gen']:02d}_{name}" / f"{st['stem']}_{name}_{k}.mp4")
+                    one = {**{kk: vv for kk, vv in op.items() if kk != "ranges"}, "start": rg["start"], "end": rg["end"], "subject": rg["subject"]}
+                    args = lower_video_edit(tool, one, cur, k_out, refs)
+                    add(tool, args, [cur], [k_out], list(op.get("decision_ids") or []), st["fp"], skill=skill)
+                    cur = k_out
+                st["current"] = out_id
+                continue
             args = lower_video_edit(tool, op, st["current"], out_id, refs)
             add(tool, args, inputs, [out_id], list(op.get("decision_ids") or []), st["fp"], skill=skill)
             st["current"] = out_id

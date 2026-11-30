@@ -7,12 +7,14 @@
 
 ADR-171 (this file's second half): emphasis captions are planned when the user names the Remotion project (`remotion.project`, installed by them: the agent never makes
 or installs one) -- the pass derives `remotion.comp=Emphasis`, `remotion.words=transcript` (the transcript's own word timings on the delivered timeline) and
-`remotion.emphasis_auto=numbers,names`, a CONFIRM render like every Remotion step. Sound effects: ADR-177 (agent/sfx.py). Punch-in stays not planned, for three reasons.
+`remotion.emphasis_auto=numbers,names`, a CONFIRM render like every Remotion step. Sound effects: ADR-177 (agent/sfx.py). Punch-in on the speaker: ADR-179 / ADR-180 (agent/punch_in_pass.py).
 
 Parts whose Skill step is not in the pins are NOT planned and are said so in the decision (a part is never faked):
 
-- punch-in "at a share of the cuts": video-editing-skill PUNCH_IN is pinned, but the Project IR holds one `video.punch_in` range and the speaker's box is the
-  user's (nothing here measures it); `edit.punch_in` stays the explicit way to ask for one zoom.
+- punch-in "at a share of the cuts" (ADR-179 / ADR-180, agent/punch_in_pass.py): planned when detection-skill's faces can run here (the measurement is the analysis
+  kind `face_tracks`) and the plan has cut points; the zoom goes on every second segment between the cuts, on the measured face box, as one multi-range `video.punch_in`.
+  Not planned: no face tool here, no cut point, two faces on screen (which one speaks is not measured), a programme of several inputs. `edit.punch_in` stays the explicit
+  way to ask for one zoom of your own; `edit.youtube_pass.punch_in=false` switches the part off.
 - emphasis captions: (ADR-161: not plannable, the Remotion Skill's `pipeline` took neither option; since Remotion Skill 0.21.0 it takes `--words /
   --emphasis / --emphasis-auto`, and they are planned, see above).
 - sound effects at the cuts and at the numbers (ADR-177): planned when asked (`edit.youtube_pass.sfx=true` or the words 「効果音」 / "sound effects") and the user names
@@ -28,7 +30,7 @@ from __future__ import annotations
 
 import os
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from ..models import Requirement
 from ..tools.remotion.adapter import EMPHASIS_AUTO
@@ -39,7 +41,8 @@ FILLER_KEY = "edit.youtube_pass.filler"
 END_SCREEN_KEY = "edit.youtube_pass.end_screen"
 EMPHASIS_KEY = "edit.youtube_pass.emphasis"   # ADR-171: false | numbers | names | numbers,names (default: numbers,names)
 SFX_LIBRARY_KEY = "edit.youtube_pass.sfx_library"   # ADR-177: the user's own sound-design library of effects (kind sfx, tagged pop / whoosh)
-REQUIREMENT_KEYS = (KEY, FILLER_KEY, SFX_KEY, END_SCREEN_KEY, EMPHASIS_KEY, SFX_LIBRARY_KEY)
+from .punch_in_pass import REQUIREMENT_KEYS as PUNCH_IN_KEYS   # ADR-179: edit.youtube_pass.punch_in (+ .scale, .every)
+REQUIREMENT_KEYS = (KEY, FILLER_KEY, SFX_KEY, END_SCREEN_KEY, EMPHASIS_KEY, SFX_LIBRARY_KEY) + PUNCH_IN_KEYS
 SUBJECT = "edit.youtube_pass"
 PHRASE = re.compile(r"YouTube(?:風|らしい|の定番)の?(?:編集|カット)|youtube[- ]style\s+edit(?:ing)?|youtube\s+editing\s+pass", re.I)
 SFX_PHRASE = re.compile(r"効果音|sound\s+effects?|\bsfx\b", re.I)
@@ -48,11 +51,10 @@ _OFF = (False, "false", "no", "off", "0")
 END_SCREEN_MODES = ("refuse", "report")
 
 NOT_PLANNED = {
-    "punch_in": "no zoom is planned: (1) the speaker's box has a source in the agent, detection-skill faces (analysis kind face_tracks, boxes without identities), but it is not "
-                "wired to this pass: with two faces in the picture nothing says which one speaks (detection-skill speakers, mouth motion per face, is in the pinned contract "
-                "but the agent's detection adapter runs faces / tracks / text / shots only), and it was not measured here (the engine's opencv / YuNet are not installed on "
-                "the machine this was written on, and the fixtures have no face); (2) one video.punch_in range is what the Project IR and edit.punch_in take, a share of "
-                "the cuts needs several; ask for one zoom yourself with edit.punch_in (+ .scale, .subject)",
+    "punch_in_no_detection": "no zoom is planned: the speaker's face box is measured by detection-skill faces (analysis kind face_tracks: boxes, never identities), which cannot run here",
+    "punch_in": "a zoom is planned on every second segment between the plan's cuts, on the face box the plan measured (detection-skill faces + tracks): a CONFIRM decision "
+                "(video-editing-skill PUNCH_IN, a hard cut in and out, the frame and the duration unchanged); the plan's own ranges decide how many (none when it has no cut, "
+                "none on a segment with two faces on screen: which one speaks is not measured, detection-skill speakers takes two or more cameras and refuses one)",
     "emphasis_no_project": "needs remotion.project: a Remotion project made by the Remotion Skill's init.py and installed with npm install (the agent never makes or installs one, "
                            "and Remotion's licence is the user's to accept); with it the pass draws the numbers and names of the captions emphasised (Emphasis composition, "
                            "word times from the transcript)",
@@ -104,6 +106,12 @@ def check(m: Dict[str, Requirement]) -> None:
         try:
             library_of({SFX_LIBRARY_KEY: m[SFX_LIBRARY_KEY].value})
         except SfxError as e:
+            raise YoutubePassError(str(e)) from None
+    if any(k in m and m[k].provenance != "DEFAULT" for k in PUNCH_IN_KEYS):   # ADR-179
+        from .punch_in_pass import PunchInError, check as punch_in_check
+        try:
+            punch_in_check(m)
+        except PunchInError as e:
             raise YoutubePassError(str(e)) from None
     if FILLER_KEY in m:
         _flag(m[FILLER_KEY].value, FILLER_KEY)
@@ -207,8 +215,20 @@ def _emphasis_part(m: Dict[str, Requirement], derived: Any) -> Dict[str, Any]:
             "times are the transcript's, mapped through this plan's cuts, never guessed); a CONFIRM decision: a browser render under Remotion's own licence"}
 
 
-def parts(m: Dict[str, Requirement], mg_planned: bool = False) -> List[Dict[str, Any]]:
-    """Every part of the pass with its status and reason, in the order the plan lists them."""
+def _punch_in_part(m: Dict[str, Requirement], punch_why: Optional[str]) -> Dict[str, Any]:
+    """The punch-in part (ADR-179): planned when detection-skill's faces can run here; the plan's own ranges (cuts, faces on screen) refine it when it is planned."""
+    from . import punch_in_pass as spi
+    if spi.switched_off(m):
+        return {"part": "punch_in", "status": "not_asked", "reason": f"{spi.KEY}=false"}
+    if "edit.punch_in" in m and m["edit.punch_in"].provenance != "DEFAULT":
+        return {"part": "punch_in", "status": "user_set", "reason": "edit.punch_in was given by the user: that one zoom is kept as given, none is added at the cuts"}
+    if punch_why:
+        return {"part": "punch_in", "status": "not_planned", "reason": f"{NOT_PLANNED['punch_in_no_detection']} ({punch_why})"}
+    return {"part": "punch_in", "status": "planned", "keys": [k for k in spi.REQUIREMENT_KEYS if k in m] or [spi.KEY], "reason": NOT_PLANNED["punch_in"]}
+
+
+def parts(m: Dict[str, Requirement], mg_planned: bool = False, punch_why: Optional[str] = None) -> List[Dict[str, Any]]:
+    """Every part of the pass with its status and reason, in the order the plan lists them. `punch_why`: why the face measurement cannot run here (None: it can)."""
     def derived(key: str) -> Optional[Requirement]:
         r = m.get(key)
         return r if r is not None and r.source.startswith(KEY) else None
@@ -218,7 +238,7 @@ def parts(m: Dict[str, Requirement], mg_planned: bool = False) -> List[Dict[str,
                 "keys": [k for k, r in (("edit.trim_leading_silence", lead), ("edit.trim_trailing_silence", tail)) if r is not None] or ["(set by the user)"],
                 "reason": "the leading and trailing silences are trimmed (the user's own edit.trim_* values win); a pause inside the speech stays a silence.internal "
                           "decision that a person confirms, because it is content-adjacent"})
-    out.append({"part": "punch_in", "status": "not_planned", "reason": NOT_PLANNED["punch_in"]})
+    out.append(_punch_in_part(m, punch_why))
     out.append(_emphasis_part(m, derived))
     if sfx_asked(m):
         lib = m.get(SFX_LIBRARY_KEY)
@@ -248,16 +268,42 @@ def parts(m: Dict[str, Requirement], mg_planned: bool = False) -> List[Dict[str,
     return out
 
 
-def decide(eng: Any, m: Dict[str, Requirement], mg_planned: bool = False) -> None:
+def summary_of(ps: List[Dict[str, Any]]) -> Tuple[str, str]:
+    """(decision, reason) of the pass's KEEP decision from its parts."""
+    planned = [p["part"] for p in ps if p["status"] == "planned"]
+    waiting = [p["part"] for p in ps if p["status"] in ("not_planned", "blocked")]
+    return (f"YouTube editing pass: planned {', '.join(planned) or 'nothing'}" + (f"; not planned (a Skill step it needs is not there): {', '.join(waiting)}" if waiting else ""),
+            "; ".join(f"{p['part']} [{p['status']}]: {p['reason']}" for p in ps))
+
+
+def decide(eng: Any, m: Dict[str, Requirement], mg_planned: bool = False, punch_why: Optional[str] = None) -> None:
     """One KEEP decision listing every part of the pass with its reason (evidence: the requirements that switched it on)."""
     if not is_on(m):
         return
-    ps = parts(m, mg_planned)
-    planned = [p["part"] for p in ps if p["status"] == "planned"]
-    waiting = [p["part"] for p in ps if p["status"] in ("not_planned", "blocked")]
+    ps = parts(m, mg_planned, punch_why)
     ev = [m[KEY].id] + [m[k].id for k in REQUIREMENT_KEYS[1:] if k in m]
     ev += [r.id for r in m.values() if r.source.startswith(KEY) and r.id not in ev]
-    eng.decide(subject=SUBJECT, type="KEEP",
-               decision=f"YouTube editing pass: planned {', '.join(planned) or 'nothing'}" + (f"; not planned (a Skill step it needs is not there): {', '.join(waiting)}" if waiting else ""),
-               reason="; ".join(f"{p['part']} [{p['status']}]: {p['reason']}" for p in ps), confidence=1.0, evidence=ev, risk="LOW", approval="AUTO", provenance="USER",
-               params={"parts": ps})
+    what, why = summary_of(ps)
+    eng.decide(subject=SUBJECT, type="KEEP", decision=what, reason=why, confidence=1.0, evidence=ev, risk="LOW", approval="AUTO", provenance="USER", params={"parts": ps})
+
+
+def refine_punch_in(decision: Any, result: Dict[str, Any]) -> None:
+    """ADR-180: once the planner has the plan's cuts and the measured boxes, the decision's punch-in part says what it did: the ranges planned and the segments skipped with
+    their reasons, or (no range) not planned with the plan's own reasons. The decision's words are made again from its parts."""
+    ps = decision.params.get("parts") or []
+    part = next((p for p in ps if p["part"] == "punch_in"), None)
+    if part is None or part["status"] != "planned":
+        return
+    ranges, skipped, notes = result.get("ranges") or [], result.get("skipped") or [], result.get("notes") or []
+    part["ranges"] = [[r["start"], r["end"]] for r in ranges]
+    part["skipped"] = skipped
+    part["segments"] = result.get("segments", 0)
+    skipped_words = "; ".join("%g-%g s: %s" % (x["start"], x["end"], x["why"]) for x in skipped)
+    if ranges:
+        part["reason"] = ("%d of the plan's %d segments between its cuts are zoomed x%g on the face box measured there (every %s-th: the first stays wide); a CONFIRM decision, "
+                          "a hard cut in and out, the frame and the duration unchanged" % (len(ranges), part["segments"], result.get("scale"), result.get("every"))
+                          + ("; skipped: " + skipped_words if skipped else ""))
+    else:
+        part["status"] = "not_planned"
+        part["reason"] = "no zoom is planned: " + ("; ".join(notes) if notes else "no segment between the plan's cuts could be zoomed" + (" (" + skipped_words + ")" if skipped else ""))
+    decision.decision, decision.reason = summary_of(ps)
