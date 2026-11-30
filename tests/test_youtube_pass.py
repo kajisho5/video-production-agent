@@ -70,7 +70,7 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(list(parts), ["jump_cut", "punch_in", "emphasis_captions", "sound_effects", "end_screen_free"])
         self.assertEqual({k: v["status"] for k, v in parts.items()},
                          {"jump_cut": "planned", "punch_in": "not_planned", "emphasis_captions": "not_planned", "sound_effects": "not_asked", "end_screen_free": "nothing_to_guard"})
-        self.assertIn("one video.punch_in range", parts["punch_in"]["reason"]); self.assertIn("remotion.project", parts["emphasis_captions"]["reason"])
+        self.assertIn("which cannot run here", parts["punch_in"]["reason"]); self.assertIn("remotion.project", parts["emphasis_captions"]["reason"])   # ADR-179: no detection-skill here
         self.assertIn("detection-skill faces", parts["punch_in"]["reason"])
         self.assertIn("none planned", parts["sound_effects"]["reason"])
         self.assertEqual((dec["type"], dec["approval"]), ("KEEP", "AUTO"))

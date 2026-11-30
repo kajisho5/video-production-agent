@@ -109,6 +109,7 @@ from .agent.takes import AI_INTENT as TAKE_AI_INTENT, BEAT_KIND, REQUIREMENT_KEY
 from .agent import delivery_presets as dpresets_task
 from .agent import transcript_edit as transcript_edit_task
 from .agent import youtube_pass as ytp_task
+from .agent import punch_in_pass as pip_task
 from .agent import chapters as chapters_task
 from .agent import shorts as shorts_task
 from .agent import semantic_delete as semantic_task
@@ -875,6 +876,10 @@ class Service:
             # ADR-090: the faces to blur, measured for the requirement (edit.redact_faces); without a runnable tool the plan hands the measurement off
             kinds = list(kinds or []) + ([] if fk[0] in (kinds or []) else [fk[0]])
             params = dict(params or {}, **fk[1])
+        if fk is None and pip_task.wants(user_requirements or {}, request_text or "") and "face_detection" in self.tools_for(None, user_requirements):
+            # ADR-179: the YouTube pass's punch-in zooms on the face box measured here (detection-skill faces + tracks, sampled every second: it finds the speaker, it does not hide one)
+            kinds = list(kinds or []) + ([] if "face_tracks" in (kinds or []) else ["face_tracks"])
+            params = dict(params or {}, every=pip_task.SAMPLE_EVERY)
         sk = speaker_kind(user_requirements or {})
         if sk is not None and "speaker_diarization" in self.tools_for(None, user_requirements):
             # ADR-086: anonymous speaker turns, asked for explicitly (speakers.diarize); without a runnable tool the plan hands the measurement off

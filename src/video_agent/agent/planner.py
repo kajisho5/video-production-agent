@@ -11,10 +11,12 @@ from ..media.analyzer import AnalysisResult
 from ..models import Decision, Inference, now_iso
 from .audio import (AUDIO_ORDER, OPERATIONS as AUDIO_OPERATIONS, PROGRAMME_AUDIO, PROGRAMME_OPS as AUDIO_PROGRAMME_OPS, concat_segments as audio_concat_segments, cut_ranges, has_video,
                     ir_audio_operation, is_audio_capable, kept_after_cut, mix_segments, transcript_words, words_after_cut)
-from .editing import (AI_OP, CONDENSE_KEEP_LABEL, CONDENSE_OP, CONDENSE_SKILL, CUT_SKILL, subtract_spans,
+from .editing import (PUNCH_IN_OP, AI_OP, CONDENSE_KEEP_LABEL, CONDENSE_OP, CONDENSE_SKILL, CUT_SKILL, subtract_spans,
                       IMAGE_INSERT_OP, IMAGE_INSERT_SKILL, IMAGE_JOIN_SKILL, OPERATIONS, PROGRAMME, SINGLE_SOURCE_ORDER, TRIM_OP, TRIM_SKILL, concat_fps, concat_segments, input_rate, ir_operation, programme_rate,
                       kept_duration)
 from .image_insert import still_frame
+from .punch_in_pass import plan_ranges as plan_punch_in_ranges
+from .youtube_pass import refine_punch_in
 from .sfx import CUES_SKILL as SFX_CUES_SKILL, EXTRACT_SKILL as SFX_EXTRACT_SKILL, MIX_SKILL as SFX_MIX_SKILL, MAX_CHUNKS as SFX_MAX_CHUNKS, SUBJECT as SFX_SUBJECT, chunks_of as sfx_chunks, events_of as sfx_events, ir_sfx
 from .remotion import DATA_KEYS as REMOTION_DATA_KEYS, LAYERS_SCHEMA as REMOTION_LAYERS_SCHEMA, PARAMS as REMOTION_PARAMS, SKILL as REMOTION_SKILL, SUBJECT as REMOTION_SUBJECT, delivered_words
 from .html_layer import PARAMS as HTML_LAYER_PARAMS, SKILL as HTML_LAYER_SKILL, SUBJECT as HTML_LAYER_SUBJECT, layer_id as html_layer_id
@@ -508,6 +510,16 @@ def build_plan(decisions: List[Decision], analysis: AnalysisResult, tools: Dict[
                                         depends_on=qc_ids, evidence=evidence_of([d.id]), decision_ids=[d.id], decision_id=d.id))
             summary.append(d.decision + " -- after QC; the upload needs a human's confirmation token (video-agent publish)")
 
+    def pass_punch_in_ranges(subject: str, sources: List[str], d: Decision) -> Dict[str, Any]:
+        """ADR-180: the zoom ranges of the YouTube pass on `subject` (the plan's trims and the face boxes measured on its input), and the pass's decision told what came of it."""
+        asset = next((a for a in analysis.assets if a.id in sources), None)
+        obs = next((x for x in analysis.observations if x.kind == "face_tracks" and asset is not None and x.asset_id == asset.id), None)
+        res = plan_punch_in_ranges(video_ops, asset, sources, durations, obs, float(d.params["scale"]), int(d.params["every"]))
+        yd = next((x for x in decisions if x.subject == "edit.youtube_pass"), None)
+        if yd is not None:
+            refine_punch_in(yd, res)
+        return res
+
     def edit_steps(subject: str, sources: List[str]) -> None:
         """The single-source editing operations decided for `subject` (video.speed → resize → fit / fill → overlay), chained on its
         current output. Each becomes one plan step and one IR operation with allowlisted parameters; nothing is inferred."""
@@ -520,6 +532,25 @@ def build_plan(decisions: List[Decision], analysis: AnalysisResult, tools: Dict[
             params = {k: v for k, v in d.params.items() if k in spec["params"]}
             out_id = f"{subject}_{op_type.split('.', 1)[1]}"
             scope = dict(scope_of.get(subject) or {"start": 0.0, "end": durations.get(subject, 0.0)})
+            if op_type == PUNCH_IN_OP and d.params.get("pass"):   # ADR-179 / ADR-180: the YouTube pass's zooms at the plan's cuts, one chained step per range
+                zoom = pass_punch_in_ranges(subject, sources, d)
+                if not zoom["ranges"]:
+                    summary.append("No punch-in at the cuts: " + ("; ".join(zoom["notes"]) or "no segment between the plan's cuts could be zoomed"))
+                    continue
+                video_ops.append(ir_operation(op_type, subject, {"ranges": zoom["ranges"], "scale": zoom["scale"]}, [d.id], scope=scope, input=current_of[subject], output=out_id))
+                prev_out = current_of[subject]
+                for k, rg in enumerate(zoom["ranges"], start=1):
+                    order += 1
+                    k_out = out_id if k == len(zoom["ranges"]) else f"{out_id}_{k}"
+                    st = ProductionStep(id=f"step_punch_in_{subject}_{k}", order=order, skill=spec["skill"], tool=tool_for(spec["skill"]), inputs=[prev_out],
+                                        params={"asset": subject, "start": rg["start"], "end": rg["end"], "scale": zoom["scale"], "subject": rg["subject"]}, outputs=[k_out],
+                                        depends_on=[last_of[subject]] if last_of.get(subject) else [], evidence=evidence_of([d.id]), decision_ids=[d.id], decision_id=d.id,
+                                        temporal_scope=scope)
+                    steps.append(st)
+                    prev_out, last_of[subject] = k_out, st.id
+                current_of[subject], scope_of[subject] = out_id, scope
+                summary.append(d.decision + f" ({len(zoom['ranges'])} range(s))")
+                continue
             refs: Dict[str, Any] = {"input": current_of[subject], "output": out_id}
             if op_type == "video.speed":
                 scope = {"start": 0.0, "end": round((scope["end"] - scope["start"]) / float(params["factor"]), 3)}

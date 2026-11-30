@@ -27,6 +27,8 @@ from .slides import decide_slides
 from .documents import APPROVAL_KEY as DOCUMENT_APPROVAL_KEY, SUBJECT as DOCUMENT_SUBJECT, decide_documents
 from .remotion import APPROVAL_KEY as REMOTION_APPROVAL_KEY, SUBJECT as REMOTION_SUBJECT, decide_remotion
 from .sfx import APPROVAL_KEY as SFX_APPROVAL_KEY, SUBJECT as SFX_SUBJECT, decide_sfx   # ADR-177
+from .faces import MEASURE_SKILL as FACE_MEASURE_SKILL   # ADR-179: the punch-in part of the YouTube pass needs the face measurement
+from .punch_in_pass import decide_punch_in   # ADR-179
 from .microphones import (APPROVAL_KEY as AUTOMIX_APPROVAL_KEY, SUBJECT as AUTOMIX_SUBJECT, TRACKS_APPROVAL_KEY, TRACKS_SUBJECT as LANGUAGE_TRACKS_SUBJECT,
                           decide_microphones, decide_transcript as decide_microphone_transcript, parse_requirements as parse_microphone_requirements, clip_of as microphone_clip)
 from .bgm import APPROVAL_KEY as BGM_APPROVAL_KEY, BGM_INPUT, SUBJECT as BGM_SUBJECT, decide_bgm, parse_bgm_requirements
@@ -224,10 +226,8 @@ def decide(reqs: List[Requirement], intent: Intent, analysis: AnalysisResult, in
     # the reading of the user's brief (ADR-061): one record citing the brief and every requirement taken from it
     decide_brief(eng, reqs)
 
-    # the YouTube editing pass (ADR-161): every part, planned or not, with its reason
     from . import youtube_pass as ytp
     from .finishing import parse_motion_requirements
-    ytp.decide(eng, m, mg_planned=bool(parse_motion_requirements(m)))
 
     def cap_missing(skill: str) -> Optional[str]:
         """Why `skill` cannot run here (missing capabilities / no executable tool), or None; decides nothing (cap_block does)."""
@@ -262,6 +262,9 @@ def decide(reqs: List[Requirement], intent: Intent, analysis: AnalysisResult, in
     # ---- audio production path (ADR-030): explicit `audio.production` + `audio.*` requirements; the audio of the asset becomes the subject
     audio = parse_audio_requirements(m)
     vreq = parse_voice_requirements(m)   # ADR-073: voice-enhance ops, opt-in on the request; refused here without audio.production
+    # the YouTube editing pass (ADR-161): every part, planned or not, with its reason (ADR-179: the punch-in part needs the face measurement to be runnable here)
+    punch_why = "the audio production path delivers no picture" if audio["production"] else cap_missing(FACE_MEASURE_SKILL)
+    ytp.decide(eng, m, mg_planned=bool(parse_motion_requirements(m)), punch_why=punch_why)
     audio_assets = [a for a in analysis.assets if is_audio_capable(a.technical)] if audio["production"] else []
     audio_programme_ok = False   # an audio programme is built from the inputs (audio.concat, or audio.mix since ADR-063)
     audio_mix_ok = False
@@ -780,6 +783,9 @@ def decide(reqs: List[Requirement], intent: Intent, analysis: AnalysisResult, in
         if op == "video.overlay" and p.get("prepare"):   # ADR-077: without imagemagick-skill each preparation step is handed off (ADR-051)
             for sk, _tool, _params in prepare_chain(p["prepare"]):
                 cap_block(sk, f"capability.{sk}")
+    # ---- punch-in on the face at a share of the cuts (ADR-179, the YouTube pass): the face boxes measured on each input, the zoom ranges made by the planner
+    if not audio["production"]:
+        decide_punch_in(eng, m, subjects, analysis, approval_for, probe_ids_of, cap_block, edits, punch_why)
     # ---- measured motion graphics (ADR-093): one Remotion composition over the edited picture of each video subject (never on the audio path)
     if not audio["production"]:
         decide_remotion(eng, m, subjects, analysis, approval_for, probe_ids_of, cap_block)

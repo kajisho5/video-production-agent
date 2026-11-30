@@ -26,6 +26,7 @@ from ..agent.qc_checks import check_problems as qc_check_problems
 from ..agent import blank as blank_task
 from ..agent.html_layer import SKILL as HTML_LAYER_SKILL, SUBJECT as HTML_LAYER_SUBJECT, html_layer_problems, layer_id as html_layer_id
 from ..agent.remotion import SKILL as REMOTION_SKILL, SUBJECT as REMOTION_SUBJECT, remotion_problems
+from ..agent.punch_in_pass import ir_problems as punch_in_problems   # ADR-179
 from ..agent.sfx import CUES_SKILL as SFX_CUES_SKILL, EXTRACT_SKILL as SFX_EXTRACT_SKILL, MIX_SKILL as SFX_MIX_SKILL, SUBJECT as SFX_SUBJECT, sfx_problems   # ADR-177
 from ..agent.microphones import AUTOMIX_SKILL, EXTRACT_SKILL as MIC_EXTRACT_SKILL, TRACKS_SKILL, automix_problems
 from ..agent.takes import AUDIO_MUX_SKILL
@@ -438,7 +439,9 @@ def check_video_operations(d: Dict[str, Any]) -> List[str]:
             errs.append(f"{t}: height {op['height']} must be an even integer ≥ 16")
         if t in ("video.crop", "video.redact") and (op.get("x") is None or op.get("y") is None or op.get("width") is None or op.get("height") is None):
             errs.append(f"{t} needs x, y, width and height (an explicit rectangle in source pixels; neither op locates anything itself)")
-        if t == PUNCH_IN_OP:   # ADR-099: a forward range inside the picture it zooms, a zoom above 1 and at most 4, the user's box
+        if t == PUNCH_IN_OP and "ranges" in op:   # ADR-179: the multi-range form (the YouTube pass): each range its own box, one scale
+            errs.extend(punch_in_problems(op))
+        elif t == PUNCH_IN_OP:   # ADR-099: a forward range inside the picture it zooms, a zoom above 1 and at most 4, the user's box
             sc_ = op.get("scale")
             if not isinstance(sc_, (int, float)) or isinstance(sc_, bool) or not 1.0 < float(sc_) <= 4.0:
                 errs.append(f"video.punch_in scale {sc_!r} must be above 1 and at most 4")
