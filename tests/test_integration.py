@@ -5352,3 +5352,90 @@ class MixAtRealTests(unittest.TestCase):
         for got, want in zip(ends, starts[1:]):
             self.assertAlmostEqual(got, want, delta=0.005)
         self.assertAlmostEqual(dur, 8.0, delta=0.01)
+
+
+@unittest.skipUnless(shutil.which("ffmpeg") and locate_ffmpeg_skill(), "needs ffmpeg and ffmpeg-skill")
+class SfxRealTests(unittest.TestCase):
+    """ADR-177 (roadmap step 27, sound effects) on the real Skills: a 5-minute talking head (a picture, a quiet noise bed as speech from 3 s to 296 s, nine numbers said at
+    known times) planned with the YouTube pass and the user's own effects library (one 1 kHz `pop`, imported with a declared licence), then rendered: the real sound-design-skill
+    sfx-cues makes the cue sheets (nine events, two chunks: 7 + 2), the real audio-production MIX_AT reads them and places the effects (the second chunk mixes over the first),
+    and the real ffmpeg-skill/audio --replace puts the mixed sound under the stream-copied picture. Measured on the file the mux wrote (before the loudness step):
+    where each 1 kHz burst starts (bandpass + silencedetect) against the time the plan gave, and the audio's length against the picture's. Recognition is the fake process
+    reading sidecar word times (CI has no ASR model); every other tool is real."""
+
+    NUMBERS = [12.0, 40.5, 75.0, 101.2, 133.8, 160.0, 188.4, 215.9, 250.3]   # the source times of the nine numbers
+
+    @classmethod
+    def setUpClass(cls):
+        from video_agent.tools.sound_design import locate_sound_design
+        from video_agent.tools.audio_production import locate_audio_production
+        cls.sd, cls.ap = locate_sound_design(), locate_audio_production()
+        cls.tmp = os.path.realpath(tmp_dir(cls, prefix="va_sfx_"))
+
+    def setUp(self):
+        if not (self.sd and self.ap):
+            self.skipTest("needs sound-design-skill and audio-production-skill checkouts (VIDEO_AGENT_SOUND_DESIGN_DIR, VIDEO_AGENT_AUDIO_PRODUCTION_DIR)")
+
+    def _fixture(self):
+        src = Path(self.tmp) / "src"
+        src.mkdir(parents=True, exist_ok=True)
+        p = str(src / "talk.mp4")
+        noise = "0.01*(random(0)*2-1)*between(t\\,3\\,296)"
+        subprocess.run(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=10", "-f", "lavfi", "-i", f"aevalsrc='{noise}':s=48000:d=299.97",
+                        "-t", "300", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-g", "20", "-c:a", "aac", "-b:a", "96k", p], check=True)
+        words, segs = [], []
+        for i, t in enumerate(self.NUMBERS):
+            toks = ["so", "this", "year", "we", "grew", str(10 + i), "percent"]
+            ws = [[round(t - 0.8 + 0.2 * k, 3), round(t - 0.8 + 0.2 * k + 0.18, 3), (" " if k else "") + w] for k, w in enumerate(toks)]
+            ws[5][0], ws[5][1] = t, round(t + 0.3, 3)   # the number is said at exactly t
+            words += ws
+            segs.append([ws[0][0], ws[-1][1], " ".join(toks)])
+        Path(p + ".segments.json").write_text(json.dumps(segs), encoding="utf-8")
+        Path(p + ".words.json").write_text(json.dumps(words), encoding="utf-8")
+        pop = Path(self.tmp) / "incoming" / "pop.wav"
+        pop.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "sine=f=1000:r=48000:d=0.4", "-af", "afade=t=out:st=0.25:d=0.15", "-ac", "2", str(pop)], check=True)
+        lib = str(Path(self.tmp) / "lib")
+        os.makedirs(lib, exist_ok=True)
+        from video_agent.tools.skill_process import invoke
+        code, out, err = invoke(self.sd, ["library-import", str(pop), "--library", lib, "--licence", "CC0-1.0", "--kind", "sfx", "--tags", "pop", "--ffmpeg-skill",
+                                          str(locate_ffmpeg_skill().root), "--json"], timeout=300)
+        self.assertEqual(code, 0, out + err)
+        return p, lib
+
+    def test_the_effects_land_on_the_numbers_of_a_five_minute_talk(self):
+        media, lib = self._fixture()
+        svc = TakeCrossfadeRealTests._service(self, str(Path(self.tmp) / "ws"))
+        caps = svc.caps.resolve()
+        for need in ("sound-design", "audio-production", "sound-design:LIBRARY", "audio-production:MIX_AT"):
+            if caps.get(need) is None or caps[need].status != "AVAILABLE":
+                self.skipTest(f"needs {need}: {getattr(caps.get(need), 'detail', 'not resolved')[:160]}")
+        ir = svc.plan([media], "generic", user_requirements={"edit.youtube_pass": True, "edit.youtube_pass.sfx": True, "edit.youtube_pass.sfx_library": lib},
+                      params={"language": "en", "offline": True})
+        d = ir.doc
+        self.assertEqual(svc.validate(ir).errors, [], d["plan"]["summary"])
+        sx = next(o for o in d["video"]["operations"] if o["type"] == "video.sfx")
+        self.assertEqual([len(c["cuts"]) + len(c["emphasis"]) for c in sx["chunks"]], [7, 2])
+        planned = sorted(t for c in sx["chunks"] for t in c["emphasis"])
+        shift = next(o for o in d["video"]["operations"] if o["type"] == "video.trim")["keep"][0][0]
+        for got, want in zip(planned, self.NUMBERS):
+            self.assertAlmostEqual(got, want - shift, delta=0.002)
+        p = str(Path(svc.workspace) / "sfx.json"); save_ir(ir, p)
+        out = svc.render(load_ir(p), p, approve=["all"])
+        self.assertEqual(out.get("status"), "COMPLETED", json.dumps(out)[:2500])
+        res = out["execution"]["results"]
+        self.assertEqual([r["tool"] for r in res].count("sound-design/sfx-cues"), 2)
+        mix = [r for r in res if r["tool"] == "audio-production/run" and (r.get("data") or {}).get("operation_type") == "MIX_AT"]
+        self.assertEqual(len(mix), 2)
+        mux = next(r for r in res if r["tool"] == "ffmpeg-skill/audio" and str(r["output"]).endswith(".mp4"))   # the extraction before it writes the WAV
+        final = mux["output"]
+        pr = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", final, "-af", "bandpass=f=1000:width_type=q:w=8,silencedetect=noise=-30dB:d=0.05", "-f", "null", "-"], capture_output=True, text=True)
+        starts = [float(x.split("silence_end:")[1].split("|")[0]) for x in pr.stderr.splitlines() if "silence_end:" in x]
+        durs = {s["codec_type"]: float(s["duration"]) for s in json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,duration", "-of", "json", final],
+                                                                                          capture_output=True, text=True, check=True).stdout)["streams"] if s.get("duration")}
+        got = [g for g in starts if g < durs["audio"] - 0.05]
+        print(f"SFX: {len(got)} effects start at {[round(g, 3) for g in got]}; planned {planned}; audio {durs['audio']:.3f} s, picture {durs['video']:.3f} s")
+        self.assertEqual(len(got), len(planned), got)
+        for g, w in zip(got, planned):
+            self.assertAlmostEqual(g, w, delta=0.03, msg=f"effect starts at {g:.3f} s, the plan gave {w:.3f} s")
+        self.assertAlmostEqual(durs["audio"], durs["video"], delta=0.15, msg=durs)   # `audio --replace` leaves the audio up to 0.1 s past the picture (measured 0.0 to 0.1 s over the ffmpeg-skill legs)

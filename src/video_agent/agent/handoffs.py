@@ -52,7 +52,8 @@ MOVED_JOBS = {"media_ingest": "the card offload is implemented (skill media_offl
              # ADR-092: sound-design-skill's music bed (sound-design-skill roadmap step 5)
              "sound_design": "a music bed under the mix is implemented (skills bgm_library / bgm_generate, ADR-092): with --set audio.production=true audio.mix=true, "
                              "ask for --set bgm.library=<a sound-design library folder> (your licensed files) or bgm.prompt=<what the music is> (generated); "
-                             "sound effects are not wired",
+                             "sound effects (ADR-177) are the YouTube pass's: --set edit.youtube_pass=true edit.youtube_pass.sfx=true edit.youtube_pass.sfx_library=<a sound-design "
+                             "library of your own effects> (sfx_cues / audio_mix_at / audio_mux); generate-sfx (EzAudio) is not wired",
              # ADR-115: disc authoring is one job, oncemore's (the kits' own jobs named tool ids their packages do not have)
              **{k: "disc authoring is one job: ask for --set job.disc_author=true (oncemore builds the DVD-Video / Blu-ray folder or .iso, "
                    "with its own titles, menus and chapters); bdmvkit, vtskit, udfkit and dvdcc are the kits oncemore runs, not jobs of their own"

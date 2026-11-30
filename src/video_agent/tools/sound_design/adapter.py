@@ -37,9 +37,10 @@ from .locate import PACKAGE_ID, locate_sound_design  # noqa: F401  (re-exported)
 SKILL_ID = PACKAGE_ID
 PREFIX = SKILL_ID + "/"
 TOOL_LIBRARY_PICK, TOOL_GENERATE_BGM = "sound-design/library-pick", "sound-design/generate-bgm"
-SCHEMAS = {TOOL_LIBRARY_PICK: "sound-design/library-pick@1", TOOL_GENERATE_BGM: "sound-design/generate-bgm@1"}
-RESULT_OP = {TOOL_LIBRARY_PICK: "library-pick", TOOL_GENERATE_BGM: "bgm"}
-COMMAND = {TOOL_LIBRARY_PICK: "library-pick", TOOL_GENERATE_BGM: "generate-bgm"}
+TOOL_SFX_CUES = "sound-design/sfx-cues"   # ADR-177: the cue sheet (a planning tool: a JSON file, no media)
+SCHEMAS = {TOOL_LIBRARY_PICK: "sound-design/library-pick@1", TOOL_GENERATE_BGM: "sound-design/generate-bgm@1", TOOL_SFX_CUES: "sound-design/sfx-cues@1"}
+RESULT_OP = {TOOL_LIBRARY_PICK: "library-pick", TOOL_GENERATE_BGM: "bgm", TOOL_SFX_CUES: "sfx-cues"}
+COMMAND = {TOOL_LIBRARY_PICK: "library-pick", TOOL_GENERATE_BGM: "generate-bgm", TOOL_SFX_CUES: "sfx-cues"}
 # 0.2.0 (sound-design-skill #18, main 1cfe830, no release tag; ADR-107 addendum 3): sfx-cues gains --min-reuse-spacing / --character and its
 # output substitutions / cues[].source / dropped[].by; library-pick and generate-bgm (the only tools this adapter runs) are unchanged
 # 0.3.0 (sound-design-skill #19, main e9494d6, no release tag; ADR-107 addendum 7): generate-bgm takes an opt-in `--model` (ACE-Step 1.5 XL turbo
@@ -50,6 +51,7 @@ SUPPORTED_SKILL_VERSIONS = ("0.1.", "0.2.", "0.3.")
 # the per-operation capability `sound-design:<TYPE>` (resolver) ← the doctor's checks.operations.<op>.ready
 OPERATION_TYPES = {"library": "LIBRARY", "bgm": "BGM_GENERATE"}
 DURATION = (1.0, 3600.0)
+MAX_EVENTS, TIME_MAX = 64, 86400.0   # sfx-cues: events per call (audio-production MIX_AT places at most 7 effects per call, the plan keeps to that)
 MAX_PROMPT = 511
 WORD_RE = re.compile(r"^[^,\x00-\x1f]{1,64}$")
 FILE_RE = re.compile(r"^(?!/)(?!.*(^|/)\.\.(/|$))[^\x00-\x1f]{1,255}$")
@@ -67,7 +69,7 @@ ERROR_CLASSES: Dict[str, str] = {
 # codes a newer contract declares that check_contract() does not require (an older contract without them stays compatible); mapped all the same
 OPTIONAL_ERROR_CLASSES: Dict[str, str] = {"INSUFFICIENT_VRAM": "INSUFFICIENT_VRAM"}   # 0.3.0: a guided BLOCK naming the default model (recovery.py)
 AGENT_ERRORS: Dict[str, str] = {"INVALID_REQUEST": "INVALID_ARGS", "INVALID_OUTPUT": "SKILL_ERROR", "TIMEOUT": "TIMEOUT"}
-USED_TOOLS = (TOOL_LIBRARY_PICK, TOOL_GENERATE_BGM)
+USED_TOOLS = (TOOL_LIBRARY_PICK, TOOL_GENERATE_BGM, TOOL_SFX_CUES)
 DRIFT_KEYS = ("skill_id", "version", "contract_version", "provides", "dependencies", "not_provided", "handoff", "engines", "policy", "provenance", "execution", "errors")
 DRIFT_TOOL_KEYS = ("role", "writes_media", "mutates_input", "deterministic", "argv", "schema", "confirmation_required")
 FATAL_DRIFT_KEYS = ("skill_id", "contract_version", "execution")
@@ -114,6 +116,12 @@ def check_contract(contract: Any) -> List[str]:
         elif t.get("role") != role or t.get("mutates_input") is not False or t.get("writes_media") is not True or t.get("schema") != SCHEMAS[tid] \
                 or t.get("confirmation_required") not in (None, False) or t.get("implemented") is not True:
             errs.append(f"tool {tid} must declare role {role}, writes_media true, mutates_input false, schema {SCHEMAS[tid]}, no confirmation, implemented")
+    t = tools.get(TOOL_SFX_CUES)   # ADR-177: a planning tool, it writes a cue sheet and no media
+    if t is None:
+        errs.append(f"contract lacks tool {TOOL_SFX_CUES} (declares {sorted(tools)})")
+    elif t.get("role") != "planning" or t.get("mutates_input") is not False or t.get("writes_media") is not False or t.get("schema") != SCHEMAS[TOOL_SFX_CUES] \
+            or t.get("confirmation_required") not in (None, False) or t.get("implemented") is not True:
+        errs.append(f"tool {TOOL_SFX_CUES} must declare role planning, writes_media false, mutates_input false, schema {SCHEMAS[TOOL_SFX_CUES]}, no confirmation, implemented")
     ex = as_dict(contract.get("execution"))
     if ex.get("shell") is not False or ex.get("network") is not False or ex.get("input_is_read_only") is not True:
         errs.append("execution must declare shell false, network false and input_is_read_only true")
@@ -152,7 +160,10 @@ PACKAGE = SkillPackage(
                     result_keys=["outputs", "licence", "selection", "fit", "warnings"]),
            ToolSpec(TOOL_GENERATE_BGM, SKILL_ID, description="A generated music bed of a duration from a prompt (ACE-Step 1.5), as a WAV",
                     required_capabilities=["sound-design:BGM_GENERATE"], inputs=[], produces_output=True, deterministic=False,
-                    result_keys=["outputs", "engine", "request", "warnings"])],
+                    result_keys=["outputs", "engine", "request", "warnings"]),
+           ToolSpec(TOOL_SFX_CUES, SKILL_ID, description="A cue sheet of sound effects (the effect, its file from the user's library, its start and gain) at the cut and emphasis times the caller gives",
+                    required_capabilities=["sound-design:LIBRARY"], inputs=["library"], produces_output=True, deterministic=True,
+                    result_keys=["cues", "dropped", "sources", "warnings"])],
     repository="kajisho5/sound-design-skill", role="music beds for the mix (library with declared licences, or generated)")
 
 
@@ -282,11 +293,60 @@ class SoundDesignAdapter(ToolAdapter):
             raise ToolError(f"{name} must be up to 16 plain words (no commas or control characters)")
         return out
 
+    def _output_json(self, raw: Any, paths: Dict[str, str]) -> str:
+        p = paths.get(raw, raw) if isinstance(raw, str) else raw
+        if not isinstance(p, str) or not p.lower().endswith(".json"):
+            raise ToolError("output must be a .json path")
+        resolved = os.path.realpath(os.path.abspath(p))
+        if not self.workspace or not self._within(self.workspace, resolved) or resolved == self.workspace:
+            raise ToolError(f"output is outside the workspace: {os.path.basename(p)}")
+        if self.policy is not None:
+            self.policy.check_output(resolved, [])
+        return resolved
+
+    @staticmethod
+    def _times(v: Any, name: str) -> List[float]:
+        vals = list(v) if isinstance(v, (list, tuple)) else []
+        if len(vals) > MAX_EVENTS or any(not _num(x) or not 0 <= float(x) <= TIME_MAX for x in vals):
+            raise ToolError(f"{name} must be up to {MAX_EVENTS} times of 0..{TIME_MAX:g} s")
+        return [round(float(x), 3) for x in vals]
+
+    def _build_cues(self, args: Dict[str, Any], paths: Dict[str, str], timeout: Optional[float]) -> Dict[str, Any]:
+        """ADR-177: `sfx-cues --json --cuts=<t,..> --emphasis=<t,..> --library=<dir> [--min-spacing=S] [--level=DB] -o <cues.json> --overwrite --ffmpeg-skill=<dir>
+        --timeout=T`. The times are the caller's (the plan's cuts and the transcript's words), the library the user's own licensed effects (kind sfx, tagged with the
+        effect's name: pop for an emphasis, whoosh for a cut); nothing here chooses an effect or a time."""
+        unknown = sorted(k for k in args if k not in ("library", "cuts", "emphasis", "min_spacing", "level", "output"))
+        if unknown:
+            raise ToolError(f"unknown sfx-cues argument(s): {', '.join(unknown)}")
+        cuts, emphasis = self._times(args.get("cuts"), "cuts"), self._times(args.get("emphasis"), "emphasis")
+        if not cuts and not emphasis:
+            raise ToolError("sfx-cues needs at least one cut or emphasis time (the Skill never decides where an effect goes)")
+        out = self._output_json(args.get("output"), paths)
+        library = self._library(args.get("library"), paths)
+        t = max(1.0, min(86400.0, float(timeout or self.default_timeout)))
+        argv = [COMMAND[TOOL_SFX_CUES], "--json", f"--library={library}", f"--output={out}", "--overwrite"]
+        if cuts:
+            argv.append("--cuts=" + ",".join(f"{x:g}" for x in cuts))
+        if emphasis:
+            argv.append("--emphasis=" + ",".join(f"{x:g}" for x in emphasis))
+        if args.get("min_spacing") is not None:
+            if not _num(args["min_spacing"]) or not 0 <= float(args["min_spacing"]) <= 60:
+                raise ToolError("min_spacing must be 0..60 s")
+            argv.append(f"--min-spacing={float(args['min_spacing']):g}")
+        if args.get("level") is not None:
+            if not _num(args["level"]) or not -60 <= float(args["level"]) <= 0:
+                raise ToolError("level must be -60..0 dBFS")
+            argv.append(f"--level={float(args['level']):g}")
+        argv += self._engine_argv() + [f"--timeout={t:g}"]
+        return {"argv": argv, "output": out, "library": library, "timeout": t, "cuts": cuts, "emphasis": emphasis}
+
     def build(self, op: Operation, paths: Dict[str, str], timeout: Optional[float] = None) -> Dict[str, Any]:
         args = dict(op.args)
         hit = scan_forbidden(args, FORBIDDEN_ARG_KEYS)
         if hit:
             raise ToolError(f"forbidden key {hit}")
+        if op.tool == TOOL_SFX_CUES:
+            return self._build_cues(args, paths, timeout)
         allowed = {TOOL_LIBRARY_PICK: ("library", "tags", "mood", "file", "crossfade", "duration", "output"),
                    TOOL_GENERATE_BGM: ("prompt", "tags", "seed", "duration", "output")}.get(op.tool)
         if allowed is None:
@@ -370,6 +430,8 @@ class SoundDesignAdapter(ToolAdapter):
             return ToolResult(op.id, op.tool, True, 0, None, {"skill": {"id": SKILL_ID, "version": self.version}, "status": "dry_run", "commands": [command]},
                               [command], "", round(time.time() - t0, 3), attempt, True)
         Path(b["output"]).parent.mkdir(parents=True, exist_ok=True)
+        if op.tool == TOOL_SFX_CUES:
+            return self._run_cues(op, b, command, t0, attempt)
         code, out, err = self._call(b["argv"], b["timeout"] + PROCESS_MARGIN)
         tail = "\n".join(err.strip().splitlines()[-12:])
         if code == 124:
@@ -394,6 +456,109 @@ class SoundDesignAdapter(ToolAdapter):
             return self._fail(op, attempt, dry_run, t0, code if code else 9, "INVALID_OUTPUT", "sound-design result not admitted: " + "; ".join(why or [f"exit code {code} with an ok result"]))
         data = self._success_data(op.tool, doc, b, command)
         return ToolResult(op.id, op.tool, True, 0, b["output"], data, [command], tail, round(time.time() - t0, 3), attempt, False)
+
+    def _run_cues(self, op: Operation, b: Dict[str, Any], command: str, t0: float, attempt: int) -> ToolResult:
+        """ADR-177: sfx-cues through the same boundary as the other tools. The document on stdout is the cue sheet plus {ok, op, output}; the file written with -o is
+        the cue sheet. It is admitted only when it is about this request: each cue is at one of the times the caller gave (an event is dropped, never moved), its
+        file is in the library with a usable declared licence, and the cue sheet on disk is the one the Skill reported. The effect files the cues name are copied
+        beside the sheet (`<sheet dir>/files/`), the one place the mixing step reads them from."""
+        code, out, err = self._call(b["argv"], b["timeout"] + PROCESS_MARGIN)
+        tail = "\n".join(err.strip().splitlines()[-12:])
+        if code == 124:
+            self._remove_fresh(b["output"], t0)
+            return self._fail(op, attempt, False, t0, 124, "TIMEOUT", f"sound-design sfx-cues exceeded {b['timeout'] + PROCESS_MARGIN:g}s", retryable=True)
+        try:
+            doc = one_json_document(out, "sound-design sfx-cues")
+        except ToolError as e:
+            self._remove_fresh(b["output"], t0)
+            return self._fail(op, attempt, False, t0, code if code else 9, "INVALID_OUTPUT", f"{e} (exit {code}) {tail[-300:]}".strip())
+        if doc.get("ok") is not True:
+            e_doc = as_dict(doc.get("error"))
+            ecode = str(e_doc.get("code") or "INTERNAL_ERROR")
+            known = ecode in ERROR_CLASSES or ecode in OPTIONAL_ERROR_CLASSES
+            retry = (bool(e_doc["retryable"]) if isinstance(e_doc.get("retryable"), bool) else self.retryable.get(ecode, False)) if known else False
+            self._remove_fresh(b["output"], t0)
+            return self._fail(op, attempt, False, t0, code if code else 1, ecode, str(e_doc.get("message") or tail or "")[:1200], retryable=retry,
+                              details=scrub(e_doc.get("details"), FORBIDDEN_ARG_KEYS))
+        why = self._admit_cues(doc, b)
+        files: Dict[str, str] = {}
+        if not why and code == 0:
+            try:
+                files = self._copy_effects(doc, b)
+            except (OSError, ToolError) as e:
+                why = [f"the effect files could not be placed beside the cue sheet: {e}"]
+        if why or code != 0:
+            self._remove_fresh(b["output"], t0)
+            return self._fail(op, attempt, False, t0, code if code else 9, "INVALID_OUTPUT",
+                              "sound-design sfx-cues result not admitted: " + "; ".join(why or [f"exit code {code} with an ok result"]))
+        sheet = json.loads(Path(b["output"]).read_text(encoding="utf-8"))
+        srcs = {k: as_dict(v) for k, v in as_dict(sheet.get("sources")).items()}
+        data = {"skill": {"id": SKILL_ID, "version": self.version}, "status": "ok", "op": RESULT_OP[TOOL_SFX_CUES], "commands": [command],
+                "warnings": [str(w)[:600] for w in doc.get("warnings") or []], "ai_generated": False,
+                "cue_sheet": {"file": b["output"], "sha256": sha256_file(b["output"]), "files_dir": os.path.join(os.path.dirname(b["output"]), "files"),
+                              "min_spacing": sheet.get("min_spacing"), "level_dbfs": sheet.get("level_dbfs"), "events": as_dict(sheet.get("summary")).get("events"),
+                              "cues": [{k: c.get(k) for k in ("index", "time", "kind", "effect", "start", "file", "gain_db", "file_offset", "duration")} for c in sheet.get("cues") or []],
+                              "dropped": [{k: d.get(k) for k in ("time", "kind", "effect", "reason", "by")} for d in sheet.get("dropped") or []]},
+                "sources": {k: {"file": v.get("file"), "sha256": v.get("sha256"), "licence": {x: as_dict(v.get("licence")).get(x) for x in ("licence", "status", "declared_as", "verified", "author", "credit", "source")}}
+                            for k, v in srcs.items()},
+                "files": files, "outputs": []}
+        return ToolResult(op.id, op.tool, True, 0, b["output"], data, [command], tail, round(time.time() - t0, 3), attempt, False)
+
+    def _admit_cues(self, doc: Dict[str, Any], b: Dict[str, Any]) -> List[str]:
+        errs: List[str] = []
+        if doc.get("schema") != SCHEMAS[TOOL_SFX_CUES] or doc.get("op") != RESULT_OP[TOOL_SFX_CUES]:
+            return [f"result {doc.get('schema')!r} / op {doc.get('op')!r} is not {SCHEMAS[TOOL_SFX_CUES]}"]
+        sk = as_dict(doc.get("skill"))
+        if sk.get("id") != SKILL_ID or str(sk.get("version")) != self.version:
+            errs.append(f"result skill {sk!r} is not {SKILL_ID}@{self.version}")
+        if not same_file(str(as_dict(doc.get("output")).get("path") or ""), b["output"]):
+            return errs + [f"output {os.path.basename(str(as_dict(doc.get('output')).get('path') or ''))!r} is not the planned {os.path.basename(b['output'])}"]
+        try:
+            sheet = json.loads(Path(b["output"]).read_text(encoding="utf-8"))
+        except (OSError, ValueError) as e:
+            return errs + [f"the cue sheet on disk cannot be read: {e}"]
+        if not isinstance(sheet, dict) or sheet.get("schema") != SCHEMAS[TOOL_SFX_CUES]:
+            return errs + ["the cue sheet on disk is not sound-design/sfx-cues@1"]
+        asked = {"cut": b["cuts"], "emphasis": b["emphasis"]}
+        cues = sheet.get("cues")
+        if not isinstance(cues, list) or not cues:
+            return errs + ["the cue sheet has no cue"]
+        srcs = as_dict(sheet.get("sources"))
+        for i, c in enumerate(cues):
+            c = as_dict(c)
+            if c.get("kind") not in asked or not _num(c.get("time")) or not any(abs(float(c["time"]) - x) < 0.0015 for x in asked[c["kind"]]):
+                errs.append(f"cue {i} ({c.get('kind')} at {c.get('time')!r}) is not at a time the plan gave: an event is dropped, never moved")
+            if not _num(c.get("start")) or not _num(c.get("gain_db")) or not isinstance(c.get("file"), str) or not FILE_RE.match(c["file"]):
+                errs.append(f"cue {i} lacks a start, a gain and a library file")
+            lic = as_dict(as_dict(srcs.get(c.get("source"))).get("licence"))
+            if lic.get("usable") is not True or lic.get("status") != "declared" or not lic.get("licence"):
+                errs.append(f"cue {i}: the file {c.get('file')!r} has no usable declared licence")
+        if as_dict(doc.get("summary")).get("cues") != len(cues):
+            errs.append("the summary's cue count is not the sheet's")
+        return errs
+
+    def _copy_effects(self, doc: Dict[str, Any], b: Dict[str, Any]) -> Dict[str, str]:
+        """The files the cues name, copied from the library beside the sheet (sha256-checked against the Skill's own record); {library name: copy}."""
+        import shutil
+        sheet = json.loads(Path(b["output"]).read_text(encoding="utf-8"))
+        srcs = as_dict(sheet.get("sources"))
+        dest = Path(b["output"]).parent / "files"
+        done: Dict[str, str] = {}
+        for c in sheet["cues"]:
+            rel = c["file"]
+            if rel in done:
+                continue
+            src = os.path.realpath(os.path.join(b["library"], rel))
+            if not self._within(b["library"], src) or not os.path.isfile(src):
+                raise ToolError(f"{rel} is not a file inside the library")
+            want = as_dict(srcs.get(c.get("source"))).get("sha256")
+            if want and sha256_file(src) != want:
+                raise ToolError(f"{rel} is not the file the Skill measured (sha256)")
+            target = dest / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(src, target)
+            done[rel] = str(target)
+        return done
 
     def _admit(self, tool: str, doc: Dict[str, Any], b: Dict[str, Any]) -> List[str]:
         if doc.get("schema") != SCHEMAS[tool] or doc.get("op") != RESULT_OP[tool]:

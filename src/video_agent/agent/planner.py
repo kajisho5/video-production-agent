@@ -15,6 +15,7 @@ from .editing import (AI_OP, CONDENSE_KEEP_LABEL, CONDENSE_OP, CONDENSE_SKILL, C
                       IMAGE_INSERT_OP, IMAGE_INSERT_SKILL, IMAGE_JOIN_SKILL, OPERATIONS, PROGRAMME, SINGLE_SOURCE_ORDER, TRIM_OP, TRIM_SKILL, concat_fps, concat_segments, input_rate, ir_operation, programme_rate,
                       kept_duration)
 from .image_insert import still_frame
+from .sfx import CUES_SKILL as SFX_CUES_SKILL, EXTRACT_SKILL as SFX_EXTRACT_SKILL, MIX_SKILL as SFX_MIX_SKILL, MAX_CHUNKS as SFX_MAX_CHUNKS, SUBJECT as SFX_SUBJECT, chunks_of as sfx_chunks, events_of as sfx_events, ir_sfx
 from .remotion import DATA_KEYS as REMOTION_DATA_KEYS, LAYERS_SCHEMA as REMOTION_LAYERS_SCHEMA, PARAMS as REMOTION_PARAMS, SKILL as REMOTION_SKILL, SUBJECT as REMOTION_SUBJECT, delivered_words
 from .html_layer import PARAMS as HTML_LAYER_PARAMS, SKILL as HTML_LAYER_SKILL, SUBJECT as HTML_LAYER_SUBJECT, layer_id as html_layer_id
 from .documents import SKILL as DOCUMENT_SKILL, SUBJECT as DOCUMENT_SUBJECT
@@ -568,6 +569,44 @@ def build_plan(decisions: List[Decision], analysis: AnalysisResult, tools: Dict[
             steps.append(st)
             current_of[subject], last_of[subject], scope_of[subject] = out_id, st.id, scope
             summary.append(rd.decision)
+        sd = next((x for x in decisions if x.subject == SFX_SUBJECT and x.type == "TRANSFORM" and x.status != "REJECTED" and x.params.get("asset_id") == subject), None)
+        if sd is not None:   # ADR-177: the sound effects of the YouTube pass: cue sheet, MIX_AT, the mixed sound under the picture (after Remotion, before the finishing)
+            ev = sfx_events(video_ops, subject, sources, durations, analysis)
+            chunks = sfx_chunks(ev["cuts"], ev["emphasis"])
+            if not chunks or len(chunks) > SFX_MAX_CHUNKS:
+                summary.append(f"No sound effect on {subject}: " + (f"the plan has {len(ev['cuts'])} cut(s) and {len(ev['emphasis'])} number(s) and the effects are placed at most "
+                                                                   f"{SFX_MAX_CHUNKS * 7} to a plan, none is chosen away" if chunks else "the plan has no cut point and no number in the transcript "
+                                                                   + "".join(f" ({n})" for n in ev["notes"])))
+            else:
+                scope = dict(scope_of.get(subject) or {"start": 0.0, "end": durations.get(subject, 0.0)})
+                op = ir_sfx(subject, current_of[subject], sd.params["library"], chunks, [sd.id])
+                op["temporal_scope"] = {"start": round(scope["start"], 3), "end": round(scope["end"], 3)}
+                video_ops.append(op)
+                order += 1
+                ex = ProductionStep(id=f"step_sfx_audio_{subject}", order=order, skill=SFX_EXTRACT_SKILL, tool=tool_for(SFX_EXTRACT_SKILL), inputs=[current_of[subject]],
+                                    params={"asset": subject, "video": current_of[subject]}, outputs=[f"{subject}_sfx_audio"], depends_on=[last_of[subject]] if last_of.get(subject) else [],
+                                    evidence=evidence_of([sd.id]), decision_ids=[sd.id], decision_id=sd.id, temporal_scope=scope)
+                steps.append(ex)
+                prev_step, mixed = ex.id, f"{subject}_sfx_audio"
+                for k, ch in enumerate(chunks):
+                    order += 1
+                    cs = ProductionStep(id=f"step_sfx_cues_{subject}_{k}", order=order, skill=SFX_CUES_SKILL, tool=tool_for(SFX_CUES_SKILL), inputs=[],
+                                        params={"asset": subject, "library": os.path.basename(sd.params["library"].rstrip(os.sep)), "cuts": ch["cuts"], "emphasis": ch["emphasis"]},
+                                        outputs=[f"{subject}_sfx_cues_{k}"], depends_on=[prev_step] if prev_step else [], evidence=evidence_of([sd.id]), decision_ids=[sd.id],
+                                        decision_id=sd.id, temporal_scope=scope)
+                    order += 1
+                    mx = ProductionStep(id=f"step_sfx_mix_{subject}_{k}", order=order, skill=SFX_MIX_SKILL, tool=tool_for(SFX_MIX_SKILL), inputs=[mixed, f"{subject}_sfx_cues_{k}"],
+                                        params={"asset": subject, "cue_sheet": f"{subject}_sfx_cues_{k}", "effects": len(ch["cuts"]) + len(ch["emphasis"])},
+                                        outputs=[f"{subject}_sfx_mix_{k}"], depends_on=[cs.id], evidence=evidence_of([sd.id]), decision_ids=[sd.id], decision_id=sd.id, temporal_scope=scope)
+                    steps.extend([cs, mx])
+                    prev_step, mixed = mx.id, f"{subject}_sfx_mix_{k}"
+                order += 1
+                mux = ProductionStep(id=f"step_sfx_mux_{subject}", order=order, skill=AUDIO_MUX_SKILL, tool=tool_for(AUDIO_MUX_SKILL), inputs=[current_of[subject], mixed],
+                                     params={"asset": subject, "video": current_of[subject], "audio": mixed}, outputs=[op["output"]], depends_on=[prev_step],
+                                     evidence=evidence_of([sd.id]), decision_ids=[sd.id], decision_id=sd.id, temporal_scope=scope)
+                steps.append(mux)
+                current_of[subject], last_of[subject], scope_of[subject] = op["output"], mux.id, scope
+                summary.append(f"{sd.decision}: {op['events']} effect(s) ({len(ev['cuts'])} at cuts, {len(ev['emphasis'])} at numbers) in {len(chunks)} cue sheet(s)")
 
     def face_steps(asset: Any, current: str, after: Optional[str] = None) -> "tuple[str, Optional[str]]":
         """ADR-090: an approved (or pending) video.redact_faces on a source, before its trim (the rectangles are on the source timeline):

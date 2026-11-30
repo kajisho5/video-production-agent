@@ -235,7 +235,7 @@ def _job(name: str, desc: str, inputs: Dict[str, str], outputs: Dict[str, str], 
 # `speaker_diarization` (diarization) too: the implemented measurement of the same name below (analysis kind speaker_turns). ADR-087:
 # `platform_publish` (publish) left it the same way: the implemented `publish_upload` below. ADR-091:
 # `slide_sync` (slide-sync) too: the implemented measurement of the same name below (analysis kind slide_timeline). ADR-092: `sound_design`
-# (sound-design) too: its music bed is the implemented bgm_library / bgm_generate below (sound effects are not wired). ADR-093:
+# (sound-design) too: its music bed is the implemented bgm_library / bgm_generate below (its sfx-cues is the YouTube pass's `sfx_cues`, ADR-177; generate-sfx is not wired). ADR-093:
 # `measured_motion_graphics` (remotion-ffmpeg-skill) too: the implemented `measured_motion` below. ADR-095: `document_verification` (artifacts-skill)
 # too: the implemented `document_verify` below.
 ECOSYSTEM_JOB_SKILLS: Tuple[SkillSpec, ...] = (
@@ -335,6 +335,8 @@ def default_registry() -> SkillRegistry:
         ("audio_concat", "CONCAT", "Join two or more audio subjects in order (optional crossfade)", {"assets": "audio[]"}, "MEDIUM"),
         # ADR-063: what the pinned contract (0.4.2) already offers and nothing planned before
         ("audio_mix", "MIX", "Sum 2..8 audio inputs (per-input gain / mute); the first input sets the length", {"assets": "audio[]", "levels": "list"}, "MEDIUM"),
+        # ADR-177: audio-production 1.6.0's MIX_AT: each input at a start time on the programme's timeline (the effects of a sound-design cue sheet)
+        ("audio_mix_at", "MIX_AT", "Sum the programme with effects placed at start times (a sound-design cue sheet's cues); input 0 sets the length", {"asset": "video|audio", "cue_sheet": "sfx-cues@1"}, "MEDIUM"),
         ("audio_noise_reduction", "NOISE_REDUCTION", "FFT noise reduction (strength in dB)", {"asset": "audio", "strength_db": "float"}, "MEDIUM"),
         # ADR-068: audio-production 0.4.3's speech clean-up preset (ffmpeg-skill/audio --voice <level>)
         ("audio_voice_cleanup", "VOICE_CLEANUP", "Speech clean-up preset (light | medium | strong: highpass, de-esser, FFT denoise, compression, limiter)", {"asset": "audio", "level": "light|medium|strong"}, "MEDIUM"),
@@ -461,6 +463,13 @@ def default_registry() -> SkillRegistry:
     r.register(SkillSpec("bgm_library", "1.0", "A music bed from the user's own library (declared licence, tags / mood), trimmed or looped to the mix's length; no engine",
                          {"library": "dir", "duration": "seconds"}, {"artifact": "audio"}, ["sound-design", "sound-design:LIBRARY"], "MEDIUM", True, "CONFIRM",
                          ["sound-design/library-pick"]))
+    # ADR-177: the picture's own sound as a WAV, the programme MIX_AT places the effects on (a video input's audio is checked against the container's length by audio-production)
+    r.register(SkillSpec("audio_extract", "1.0", "The picture's own sound as a WAV (the picture is dropped; ffmpeg-skill/audio with an audio output extension)",
+                         {"asset": "video"}, {"artifact": "INTERMEDIATE"}, ["ffmpeg", "ffprobe", "ffmpeg-skill"], "LOW", True, "AUTO", ["ffmpeg-skill/audio"]))
+    # ADR-177: the cue sheet of the YouTube pass's sound effects: sound-design-skill sfx-cues at the plan's cut and emphasis times, from the user's licensed library
+    r.register(SkillSpec("sfx_cues", "1.0", "A cue sheet of sound effects (effect, library file, start, gain) at the cut and emphasis times the plan gives, from the user's own library (declared licence)",
+                         {"library": "dir", "cuts": "seconds[]", "emphasis": "seconds[]"}, {"artifact": "sfx-cues@1"}, ["sound-design", "sound-design:LIBRARY"], "MEDIUM", True, "CONFIRM",
+                         ["sound-design/sfx-cues"]))
     r.register(SkillSpec("bgm_generate", "1.0", "A generated music bed (ACE-Step 1.5) from a prompt at the mix's length; EXPERIMENTAL, not checked against existing recordings",
                          {"prompt": "text", "duration": "seconds"}, {"artifact": "audio"}, ["sound-design", "sound-design:BGM_GENERATE"], "MEDIUM", False, "CONFIRM",
                          ["sound-design/generate-bgm"]))

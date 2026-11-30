@@ -232,11 +232,21 @@ def _youtube_pass_case(case: dict) -> dict:
             for k, w in enumerate(toks):
                 words.append([round(t0 + 0.4 * k, 3), round(t0 + 0.4 * k + 0.35, 3), (" " if k else "") + w])
             segs.append([t0, round(words[-1][1], 3), " ".join(toks)])
-        svc = pipeline_service(tmp, caps=RfCaps(rf_capabilities(tmp)))
+        if yp.get("sfx_library"):   # ADR-177: the user's own effects library, a fake sound-design-skill (sfx-cues), audio-production with MIX_AT
+            from pipeline_harness import AUDIO_PRODUCTION_CAPS
+            from test_bgm import sd_adapter, sd_capabilities
+            from test_sfx import effects_library
+            caps = RfCaps({**rf_capabilities(tmp), **sd_capabilities(lambda: sd_adapter(tmp))}, extra=AUDIO_PRODUCTION_CAPS + ["audio-production:MIX_AT"])
+            svc = pipeline_service(tmp, caps=caps)
+            svc._adapter.register(sd_adapter(tmp))
+        else:
+            svc = pipeline_service(tmp, caps=RfCaps(rf_capabilities(tmp)))
         svc._adapter.register(rf_adapter(tmp))
         svc.adapter([])
         media = fake_media(tmp, duration=300.0, segments=segs, words=words, silences=[[0.0, 3.0], [296.0, None]])
         reqs = dict(case.get("requirements") or {})
+        if yp.get("sfx_library"):
+            reqs["edit.youtube_pass.sfx_library"] = effects_library(tmp, name="lib")
         if yp.get("remotion_project"):
             reqs["remotion.project"] = project(tmp)
         ir = svc.plan([media], "youtube", request_text=case.get("request", ""), user_requirements=reqs, params={"language": "en"})
@@ -266,6 +276,22 @@ def _youtube_pass_case(case: dict) -> dict:
                 failures.append(f"measured_motion {(op or {}).get('comp')!r} / {(op or {}).get('emphasis_auto')!r} != Emphasis / {yp['emphasis_words']!r}")
         elif op is not None and op.get("comp") == "Emphasis":
             failures.append("an Emphasis step is planned although none was expected")
+        if yp.get("sfx") is not None:   # ADR-177: the numbers the transcript holds (one in every third sentence) are where the effects go, on the trimmed timeline
+            sx = next((o for o in d["video"]["operations"] if o["type"] == "video.sfx"), None)
+            want = [w[0] for w in words if any(ch.isdigit() for ch in w[2])]
+            trim_ = next(o for o in d["video"]["operations"] if o["type"] == "video.trim")
+            got_t = sorted(t for c in (sx or {}).get("chunks") or [] for t in c["emphasis"])
+            if sx is None or len(got_t) != len(want) or any(abs(g - (w - trim_["keep"][0][0])) > 0.002 for g, w in zip(got_t, want)):
+                failures.append(f"the effects are not at the transcript's numbers on the trimmed timeline: {got_t} of {want}")
+            if [len(c["cuts"]) + len(c["emphasis"]) for c in (sx or {}).get("chunks") or []] != yp["sfx"]["chunks"]:
+                failures.append(f"chunks {[len(c['cuts']) + len(c['emphasis']) for c in (sx or {}).get('chunks') or []]} != {yp['sfx']['chunks']}")
+            skills = [s_["skill"] for s_ in d["plan"]["steps"]]
+            if [k for k in skills if k in ("sfx_cues", "audio_mix_at")] != ["sfx_cues", "audio_mix_at"] * len(yp["sfx"]["chunks"]):
+                failures.append(f"the cue sheet / mix steps are not one pair per chunk: {skills}")
+            if skills.count("audio_mux") != 1:
+                failures.append("the mixed sound is not put under the picture with exactly one audio_mux")
+            if not any(x["subject"] == "video.sfx" and x["type"] == "TRANSFORM" and x["approval"] == "CONFIRM" for x in d["decisions"]):
+                failures.append("no CONFIRM video.sfx decision")
         if yp.get("reason_contains"):
             part = next((p for p in (dec or {}).get("params", {}).get("parts") or [] if p["part"] == yp["reason_contains"]["part"]), {})
             for frag in yp["reason_contains"]["text"]:

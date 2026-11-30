@@ -1940,7 +1940,8 @@
       "video.image_insert",
       "video.redact_faces",
       "video.measured_motion",
-      "video.measured_motion"
+      "video.measured_motion",
+      "video.sfx"
      ]
     },
     "asset": {
@@ -2473,6 +2474,42 @@
        }
       }
      }
+    },
+    "library": {
+     "type": "string"
+    },
+    "chunks": {
+     "type": "array",
+     "minItems": 1,
+     "maxItems": 8,
+     "items": {
+      "type": "object",
+      "required": [
+       "cuts",
+       "emphasis"
+      ],
+      "additionalProperties": false,
+      "properties": {
+       "cuts": {
+        "type": "array",
+        "items": {
+         "type": "number",
+         "minimum": 0
+        }
+       },
+       "emphasis": {
+        "type": "array",
+        "items": {
+         "type": "number",
+         "minimum": 0
+        }
+       }
+      }
+     }
+    },
+    "events": {
+     "type": "integer",
+     "minimum": 1
     },
     "emphasis_data": {
      "type": "array",

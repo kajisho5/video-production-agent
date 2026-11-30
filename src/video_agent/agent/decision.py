@@ -26,6 +26,7 @@ from .faces import APPROVAL_KEY as FACE_APPROVAL_KEY, SUBJECT as FACE_SUBJECT, d
 from .slides import decide_slides
 from .documents import APPROVAL_KEY as DOCUMENT_APPROVAL_KEY, SUBJECT as DOCUMENT_SUBJECT, decide_documents
 from .remotion import APPROVAL_KEY as REMOTION_APPROVAL_KEY, SUBJECT as REMOTION_SUBJECT, decide_remotion
+from .sfx import APPROVAL_KEY as SFX_APPROVAL_KEY, SUBJECT as SFX_SUBJECT, decide_sfx   # ADR-177
 from .microphones import (APPROVAL_KEY as AUTOMIX_APPROVAL_KEY, SUBJECT as AUTOMIX_SUBJECT, TRACKS_APPROVAL_KEY, TRACKS_SUBJECT as LANGUAGE_TRACKS_SUBJECT,
                           decide_microphones, decide_transcript as decide_microphone_transcript, parse_requirements as parse_microphone_requirements, clip_of as microphone_clip)
 from .bgm import APPROVAL_KEY as BGM_APPROVAL_KEY, BGM_INPUT, SUBJECT as BGM_SUBJECT, decide_bgm, parse_bgm_requirements
@@ -104,6 +105,8 @@ APPROVAL_KEYS = {"silence.leading": ("silence.leading.approval", "AUTO"), "silen
                  AUTOMIX_SUBJECT: AUTOMIX_APPROVAL_KEY, LANGUAGE_TRACKS_SUBJECT: TRACKS_APPROVAL_KEY,
                  # ADR-093: a Remotion render of new graphics over the picture: CONFIRM, floor CONFIRM
                  REMOTION_SUBJECT: REMOTION_APPROVAL_KEY,
+                 # ADR-177: sound effects mixed into the picture's sound (the library's licences are declared, not cleared): CONFIRM, floor CONFIRM
+                 SFX_SUBJECT: SFX_APPROVAL_KEY,
                  # ADR-095: artifacts-skill reads a document and writes nothing: AUTO, like the QC gate's measurement
                  DOCUMENT_SUBJECT: DOCUMENT_APPROVAL_KEY,
                  # ADR-062: the explicit trim and the rotation, CONFIRM by default like every other edit.* op (an explicit USER requirement waives it)
@@ -780,6 +783,7 @@ def decide(reqs: List[Requirement], intent: Intent, analysis: AnalysisResult, in
     # ---- measured motion graphics (ADR-093): one Remotion composition over the edited picture of each video subject (never on the audio path)
     if not audio["production"]:
         decide_remotion(eng, m, subjects, analysis, approval_for, probe_ids_of, cap_block)
+        decide_sfx(eng, m, subjects, analysis, approval_for, probe_ids_of, cap_block)   # ADR-177: after the picture's edits, with Remotion's emphasis
     # ---- finishing (ADR-031 / ADR-032): subtitles, colour, motion graphics, thumbnail, QC gate — on the programme or each asset, after the edits
     def has_edit(subject: str) -> bool:
         srcs = [a.id for a in video_assets] if subject == PROGRAMME else [subject]
