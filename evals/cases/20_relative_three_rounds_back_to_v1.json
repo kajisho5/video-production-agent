@@ -1,0 +1,25 @@
+{
+ "name": "20_relative_three_rounds_back_to_v1",
+ "note": "roadmap step 20 Done when: もっと速く -> 色を落ち着かせて -> さっきのに戻して lands on the expected parameters, and version 1's render is reused for the last step (ADR-181 / ADR-182); fake engine + fake Skills",
+ "relative": {
+  "inputs": 2,
+  "requirements": {"edit.concat": true, "edit.concat.transition": "dissolve"},
+  "render_v1": true,
+  "rounds": [
+   {"feedback": "もっと速く", "version": 2,
+    "requirements": {"edit.concat": true, "edit.concat.transition": "dissolve", "edit.concat.transition_duration": 0.4},
+    "changes": [["edit.concat.transition_duration", 0.5, 0.4]],
+    "ir": {"transition_duration": 0.4, "saturation": null}},
+   {"feedback": "色を落ち着かせて", "version": 3,
+    "requirements": {"edit.concat": true, "edit.concat.transition": "dissolve", "edit.concat.transition_duration": 0.4, "color.saturation": 0.85},
+    "changes": [["color.saturation", 1.0, 0.85]],
+    "ir": {"transition_duration": 0.4, "saturation": 0.85}},
+   {"feedback": "さっきのに戻して", "version": 4,
+    "requirements": {"edit.concat": true, "edit.concat.transition": "dissolve"},
+    "changes": [], "reference_version": 1, "render_reuse_version": 1,
+    "ir": {"transition_duration": 0.5, "saturation": null}}
+  ],
+  "render_last": {"status": "COMPLETED", "resumed_from_v1": true, "reused_ops": 5, "ran_ops": 1}
+ },
+ "expect": {}
+}

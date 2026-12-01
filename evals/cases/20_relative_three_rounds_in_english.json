@@ -1,0 +1,24 @@
+{
+ "name": "20_relative_three_rounds_in_english",
+ "note": "ADR-181 / ADR-182: the same three rounds in English words, with a playback speed and a step modifier; fake engine + fake Skills",
+ "relative": {
+  "inputs": 1,
+  "requirements": {"edit.speed": 1.25},
+  "render_v1": true,
+  "rounds": [
+   {"feedback": "a bit faster please", "version": 2,
+    "requirements": {"edit.speed": 1.3975},
+    "changes": [["edit.speed", 1.25, 1.3975]],
+    "ir": {"speed": 1.3975}},
+   {"feedback": "make the colours more muted and darker", "version": 3,
+    "changes": [["color.saturation", 1.0, 0.85], ["color.exposure", 0.0, -0.25]],
+    "ir": {"speed": 1.3975, "saturation": 0.85, "exposure": -0.25}},
+   {"feedback": "go back to the first version", "version": 4,
+    "requirements": {"edit.speed": 1.25},
+    "reference_version": 1, "render_reuse_version": 1,
+    "ir": {"speed": 1.25, "saturation": null}}
+  ],
+  "render_last": {"status": "COMPLETED", "resumed_from_v1": true}
+ },
+ "expect": {}
+}

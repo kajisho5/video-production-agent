@@ -70,6 +70,8 @@ jobs:
       - run: python -m unittest -v tests/test_sfx.py
       # ADR-179 / ADR-180: the YouTube pass's punch-in on the speaker (roadmap step 27): the multi-range video.punch_in, the zoom at every second segment between the cuts, the face boxes through a fake `detection`; fakes only (the real YuNet / PUNCH_IN class runs in the integration job)
       - run: python -m unittest -v tests/test_punch_in_pass.py
+      # ADR-181 / ADR-182 (roadmap step 20): relative revisions (もっと速く / 色を落ち着かせて) and references to plan versions and renders (さっきのに戻して), the reuse of the referenced render; fake engine + fake Skills
+      - run: python -m unittest -v tests/test_relative.py
       - run: python evals/run.py
   integration:
     # ADR-117: the real-Skill suite (.github/workflows/integration.yml), with every sibling Skill at the release its pin was taken from
