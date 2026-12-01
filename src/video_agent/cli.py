@@ -760,10 +760,23 @@ def cmd_revise(args, svc: Service) -> int:
               f"{', '.join(e['changed_sources']) or 'no source'} changed; markers +{e['markers']['added']} -{e['markers']['removed']} ~{e['markers']['changed']}")
         for w in e["warnings"]:
             print(f"  - {w['code']}: {w['message']}")
+    if out.get("status") == "needs_answers":   # ADR-181 / ADR-182: a relative word or a reference this plan cannot resolve
+        print(f"no new plan version (still v{out['version']}): answer first")
+        for q in out["questions"]:
+            print(f"  ? {q['question']}")
+        return 5
     if not out["created"]:
         print(f"no new plan version: {out['reason']} (still v{out['version']})")
         return 5
     print(f"plan v{out['version']} written to {args.project}; previous version preserved at {out['snapshot']}")
+    rel = out.get("relative") or {}
+    if rel.get("reference"):
+        r = rel["reference"]
+        print(f"「{r['phrase']}」 = v{r['version']}" + (f" ({r['why']})" if r.get("why") else "") + (f"; {r['action']} to v{r['version']}" if r.get("action") == "revert" else ""))
+    for c in rel.get("changes") or []:
+        print(f"「{c['phrase']}」: {c['key']} {c['from']} -> {c['to'] if c['to'] is not None else 'unset'} ({c['step']})")
+    if out.get("render_reuse"):
+        print(f"render reuses job {out['render_reuse']['job_id']} (v{out['render_reuse']['plan_version']}): the same operations, each output checked when it is reused")
     _print_diff(out["diff"])
     if out.get("dropped_proposals"):
         print("suppressed (rejected earlier):", "; ".join(f"{d['subject']}@{d['asset_id']}: {d['decision']}" for d in out["dropped_proposals"]))
@@ -1555,7 +1568,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--ai-model"); p.add_argument("--by"); p.add_argument("--no-images", action="store_true", help="do not take the frames either side of each cut")
     p.set_defaults(fn=cmd_review)
     p = sub.add_parser("revise", help="produce the next plan version from rejections and feedback (previous version is preserved)")
-    p.add_argument("project"); p.add_argument("--feedback", help="free-text feedback (only unambiguous phrases are interpreted)")
+    p.add_argument("project"); p.add_argument("--feedback", help="free-text feedback (only unambiguous phrases are interpreted; relative words such as もっと速く / 色を落ち着かせて and references such as さっきのに戻して / 2つ前の resolve against the plan versions, ADR-181 / ADR-182)")
     p.add_argument("--set", action="append", metavar="KEY=VALUE", help="structured feedback, e.g. audio.loudness.target_lufs=-16"); p.add_argument("--by")
     p.add_argument("--ai-recommendations", metavar="FILE", help="the chat model's answer to `plan --ai-brief` (JSON); validated like any provider's (ADR-050)")
     p.add_argument("--ai-model", help="name of the chat model that answered, recorded in provenance (default host-chat)")

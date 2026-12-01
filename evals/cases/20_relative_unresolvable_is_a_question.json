@@ -1,0 +1,19 @@
+{
+ "name": "20_relative_unresolvable_is_a_question",
+ "note": "ADR-181 / ADR-182: what the plan cannot resolve comes back as a question and no version is written: faster with no duration in the plan, a version that does not exist, a revert verb with no referent, bigger with no font size, a relative position",
+ "relative": {
+  "inputs": 1,
+  "requirements": {},
+  "render_v1": false,
+  "rounds": [
+   {"feedback": "もっと速く", "version": 1, "questions": ["no duration to change"]},
+   {"feedback": "3つ前のに戻して", "version": 1, "questions": ["does not have"]},
+   {"feedback": "戻して", "version": 1, "questions": ["back to which version"]},
+   {"feedback": "テロップを大きく", "version": 1, "questions": ["no font size"]},
+   {"feedback": "タイトルを右に寄せて", "version": 1, "questions": ["relative position"]},
+   {"feedback": "明るく", "version": 2, "changes": [["color.exposure", 0.0, 0.25]], "ir": {"exposure": 0.25}},
+   {"feedback": "v2に戻して", "version": 2, "questions": ["current version"]}
+  ]
+ },
+ "expect": {}
+}

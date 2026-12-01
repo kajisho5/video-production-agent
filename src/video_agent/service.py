@@ -15,6 +15,8 @@ from .agent import build_plan, decide, extract_requirements, infer, resolve_inte
 from .agent.ai_reasoning import AIReasoner, build_request, to_inferences
 from .agent import brief as brief_task
 from .agent import templates as templates_task
+from .agent import relative as relative_task
+from .project.hashing import plan_hash as plan_hash_of
 from .agent import motion_brief as motion_brief_task
 from .agent import blank as blank_task
 from .agent.editing import EditRequirementError
@@ -509,7 +511,7 @@ class Service:
                 b.setdefault("fix", f"{nu['role']} point {nu['from']:.3f}s -> {nu['to']:.3f}s ({nu['kind']})")
             old_nudges = ((ir.doc["request"].get("args") or {}).get("review") or {}).get("nudges") or []
             fb = f"self-review round {len(rec['rounds']) + 1}: " + "; ".join(f"{b['id']} {b['fault']}: {b.get('reason') or '-'}" for b in rejected)[:900]
-            res = self.revise(ir, ir_path, feedback=fb, who=who, review_nudges=cr.merge_nudges(old_nudges, nudges))
+            res = self.revise(ir, ir_path, feedback=fb, who=who, review_nudges=cr.merge_nudges(old_nudges, nudges), relative=False)   # the AI's reasons are not the person's words (ADR-181)
             if not res.get("created"):
                 return finish("STOPPED", "the revision with the moved cut points changed nothing in the plan: " + str(res.get("reason") or ""))
             rec["rounds"].append({"round": len(rec["rounds"]) + 1, "from_version": last["plan_version"], "to_version": res["version"], "nudges": nudges, "unfixable": unfixable, "feedback": fb[:300]})
@@ -1808,7 +1810,7 @@ class Service:
     def revise(self, ir: ProjectIR, ir_path: str, feedback: str = "", user_requirements: Optional[Dict[str, Any]] = None, who: Optional[str] = None,
                ai_recommendations: Optional[List[Dict[str, Any]]] = None, ai_model: str = "host-chat", editor_timeline: Optional[str] = None,
                editor_subject: Optional[str] = None, scope: Optional[str] = None, scope_by: Optional[str] = None, channel: Optional[str] = None,
-               review_nudges: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+               review_nudges: Optional[List[Dict[str, Any]]] = None, relative: bool = True) -> Dict[str, Any]:
         """Plan v(n) → v(n+1): re-plan from the recorded analysis with the rejections and feedback applied. v(n) is snapshotted
         first and never modified; rejected decisions are carried into v(n+1) as history (status REJECTED, no operations).
         ai_recommendations (ADR-050): the answer of the chat model the agent runs in to the brief `plan --ai-brief` returned.
@@ -1840,6 +1842,19 @@ class Service:
             raise ValueError("--scope belongs to feedback: give --feedback and / or --set")
         scope_fields = prefs_task.feedback_scope(scope, scope_by, ir.doc["project"].get("channel_id")) if (feedback or user_requirements) else {}
         old = json.loads(json.dumps(ir.doc))
+        # ADR-181 / ADR-182: relative words ("もっと速く") against this version's own values, references ("さっきの", "2つ前の") against the plan
+        # versions and renders; what cannot be resolved is a question back, and nothing is recorded or revised
+        rel = self._resolve_relative(old, ir_path, feedback) if feedback and relative else None
+        if rel is not None and user_requirements:   # the explicit keys say what to change: a relative word with no target of its own is not asked about
+            rel.set_aside([q for q in rel.questions if q.get("kind") == "relative"])
+        if rel is not None and rel.questions:
+            return {"version": ir.version, "created": False, "status": "needs_answers", "questions": rel.questions, "diff": plan_diff(old, old), "dropped_proposals": [],
+                    "feedback_ids": [], "reason": "the feedback names something this plan cannot resolve: " + "; ".join(q["question"] for q in rel.questions)}
+        if rel is not None and not rel.matched:
+            rel = None
+        explicit_requirements = dict(user_requirements or {})
+        if rel is not None and rel.set:
+            user_requirements = {**rel.carry, **rel.set, **explicit_requirements}   # an explicit --set of the same key wins over the relative step
         # how the new shorts.* / delivery.chapters.* keys go together is checked on the revision's effective keys: a refinement goes with the
         # switch or count the plan already has (each value is still range-checked); a new plan still needs both
         _check_requirement_keys(user_requirements or {}, base=self._recorded_requirement_values(old))
@@ -1854,11 +1869,20 @@ class Service:
                 fb_ids = [same[-1]["id"]]
             else:
                 fb = {"id": new_id("fb"), "plan_version": ir.version, "target": "global", "text": feedback or "", "structured": user_requirements or None, "by": who, "at": now_iso(),
-                      **scope_fields}
+                      **scope_fields, **({"relative": rel.record()} if rel is not None else {})}
                 ir.doc["revision"]["feedback"].append(fb)
                 fb_ids.append(fb["id"])
         # merged requirements: previous explicit ones + new structured feedback; free text is appended to the request
         prev_req = dict((old["request"].get("args") or {}).get("requirements") or {})
+        revert_doc = self._version_doc(old, ir_path, rel.revert_to) if rel is not None and rel.revert_to is not None else None
+        if revert_doc is not None:   # ADR-182: the referenced version's explicit keys, exactly (so its plan hash comes back)
+            prev_req = dict((revert_doc["request"].get("args") or {}).get("requirements") or {})
+        for k in (rel.unset if rel is not None else []):   # ADR-181: a value back at its "unchanged" default leaves the plan
+            if k not in explicit_requirements:
+                prev_req.pop(k, None)
+                default = relative_task.default_of(k)
+                if default is not None and k in self._recorded_requirement_values(revert_doc or old):
+                    prev_req[k] = default   # the value came from a preference or the brief: the default overrides it explicitly
         prev_req.update(user_requirements or {})
         brief_record = (old["request"].get("args") or {}).get("brief")
         rejected_brief = any(d["status"] == "REJECTED" and d["subject"] == brief_task.SUBJECT for d in old["decisions"])
@@ -1867,7 +1891,9 @@ class Service:
         _check_precision_conflict({**brief_task.values_of(brief_record), **prev_req})   # ADR-106: the effective keys (brief + explicit), not only the new ones
         qc_checks_task.parse_qc_check_requirements(prev_req)   # ADR-112: a revised limit goes with the switch / window / stinger / bed the plan already has
         raw = (old["request"].get("raw") or "")
-        if feedback:
+        if revert_doc is not None:
+            raw = revert_doc["request"].get("raw") or ""   # ADR-182: the referenced version's request text, so nothing new is read from the feedback
+        elif feedback:
             raw = (raw + "\n" + feedback).strip()
         profile = load_profile(old["project"]["profile"]["name"])
         recorded_prefs = (old["request"].get("args") or {}).get("preferences") or {}   # ADR-111: the versions the plan used, never the store's newer ones
@@ -1962,7 +1988,9 @@ class Service:
         snap = snapshot_path(ir_path, ir.version)
         if not Path(snap).exists():
             Path(snap).write_text(json.dumps(old, indent=2, ensure_ascii=False, default=str) + "\n", encoding="utf-8")
+        render_reuse = self._render_to_reuse(nd, ir_path, rel)
         nd["revision"]["history"].append({"version": new_version, "from_version": ir.version, "created_at": now_iso(), "by": who, "feedback_ids": fb_ids,
+                                          **({"relative": rel.record()} if rel is not None else {}), **({"render_reuse": render_reuse} if render_reuse else {}),
                                           "rejected_decision_ids": [d["id"] for d in rejected], "rejection_reasons": {d["id"]: (old["execution"].get("reviews") or {}).get(d["id"], {}).get("reason", "") for d in rejected},
                                           "dropped_proposals": dropped, "diff": diff, "plan_hash": fresh.plan_hash(), "ir_hash_before": old["provenance"].get("ir_hash"), "snapshot": snap,
                                           "reviews": json.loads(json.dumps(old["execution"].get("reviews") or {})),   # v(n)'s review records, verbatim (history, not approval)
@@ -1973,8 +2001,44 @@ class Service:
         save_ir(ir, ir_path)
         self._log_corrections(ir, ir_path)
         return {"version": new_version, "created": True, "snapshot": snap, "diff": diff, "dropped_proposals": dropped, "pending": [d["id"] for d in ir.pending_confirmations()],
+                **({"relative": rel.record()} if rel is not None else {}), **({"render_reuse": render_reuse} if render_reuse else {}),
                 "hint": "review the diff, then `video-agent approve <project> --decision all` before rendering", **({"ai": ai_report} if ai_report is not None else {}),
                 **({"editor": self._editor_report(editor_obs)} if editor_obs is not None else {})}
+
+    def _version_doc(self, current: Dict[str, Any], ir_path: str, version: int) -> Dict[str, Any]:
+        """ADR-182: plan version `version` of this project: the current document, or the snapshot a revision preserved."""
+        if int(version) == int(current["plan"]["version"]):
+            return current
+        snap = snapshot_path(ir_path, int(version))
+        if not os.path.isfile(snap):
+            raise ValueError(f"plan v{version} of this project was not preserved ({snap} is missing): name another version")
+        return json.loads(Path(snap).read_text(encoding="utf-8"))
+
+    def _resolve_relative(self, old: Dict[str, Any], ir_path: str, feedback: str) -> Any:
+        """ADR-181 / ADR-182: the feedback's relative words and references against this project's versions and renders (agent/relative.py)."""
+        current = int(old["plan"]["version"])
+        return relative_task.resolve(feedback, self._recorded_requirement_values(old), current, (old.get("provenance") or {}).get("runs") or [],
+                                     version_requirements=lambda v: self._recorded_requirement_values(self._version_doc(old, ir_path, v)))
+
+    def _render_to_reuse(self, nd: Dict[str, Any], ir_path: str, rel: Any) -> Optional[Dict[str, Any]]:
+        """ADR-182: a revision back to an earlier version names that version's latest completed render when the new version executes the same
+        operations (the same content hash: the plan hash without decision ids, which every version mints anew); `render` then reuses its
+        operations (the per-operation reuse of `render --resume`, each output checked intact). Anything different names none."""
+        if rel is None or rel.revert_to is None:
+            return None
+        want = relative_task.content_hash(nd)
+        for run in reversed((nd.get("provenance") or {}).get("runs") or []):
+            if run.get("status") != "COMPLETED" or not isinstance(run.get("plan_version"), int):
+                continue
+            try:
+                doc = self._version_doc(nd, ir_path, run["plan_version"]) if run["plan_version"] != nd["plan"]["version"] else None
+            except ValueError:
+                continue
+            if doc is None or plan_hash_of(doc) != run.get("plan_hash") or relative_task.content_hash(doc) != want:
+                continue
+            return {"job_id": run["job_id"], "plan_version": run["plan_version"], "plan_hash": run.get("plan_hash"), "content_hash": want,
+                    "rule": relative_task.REFERENCE_RULE}
+        return None
 
     def _read_editor_timeline(self, ir: ProjectIR, ir_path: str, returned: str, subject: Optional[str]) -> Observation:
         """ADR-098: `nle-bridge diff --timeline-out` of the returned timeline against this plan (the IR file as it is), read back into kept ranges
@@ -2345,12 +2409,19 @@ class Service:
         store = JobStore(self.workspace)
         prior: Optional[Job] = None
         resume_note: Optional[Dict[str, Any]] = None
+        render_reuse = None
+        if not resume:   # ADR-182: a revision back to a rendered version reuses that render's operations
+            hist = ((ir.doc.get("revision") or {}).get("history") or [])
+            rr = (hist[-1].get("render_reuse") if hist and hist[-1].get("version") == ir.version else None) or None
+            if rr and rr.get("content_hash") == relative_task.content_hash(ir.doc) and (Path(self.workspace) / "jobs" / str(rr.get("job_id")) / "job.json").is_file():
+                render_reuse, resume = dict(rr), str(rr["job_id"])
         if resume:
             prior = store.latest(ir_path) if resume == "last" else store.load(resume)
             if prior is None:
                 raise FileNotFoundError(f"no previous job to resume for {ir_path}")
             resume_note = {"resumed_from": prior.id, "prior_state": prior.state, "prior_plan_hash": prior.plan_hash, "plan_hash": ir.plan_hash(),
-                           "plan_changed": bool(prior.plan_hash) and prior.plan_hash != ir.plan_hash(), "candidate_ops": len(prior.completed_ops)}
+                           "plan_changed": bool(prior.plan_hash) and prior.plan_hash != ir.plan_hash(), "candidate_ops": len(prior.completed_ops),
+                           **({"render_reuse": render_reuse} if render_reuse else {})}
         job = store.create()
         job.ir_path = ir_path
         job.plan_hash = ir.plan_hash()

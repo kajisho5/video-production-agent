@@ -217,6 +217,89 @@ def on_trimmed(keep: list, t: float) -> float:
     return round(acc, 3)
 
 
+def _relative_case(case: dict) -> dict:
+    """ADR-181 / ADR-182 (roadmap step 20): rounds of `revise --feedback` in relative words and references on the fake engine + fake Skills. Each round's
+    plan version, explicit keys, concat transition duration and colour saturation in the IR, the reference it resolved and the render it names for reuse;
+    an unresolvable word or reference comes back as questions with no new version; the last render reuses the named render's operations."""
+    from pipeline_harness import clear_modes, fake_media, pipeline_service
+    from video_agent.project import load_ir, save_ir
+    clear_modes()
+    rc = case["relative"]
+    failures: list = []
+    tmp = tempfile.mkdtemp()
+    inputs = [fake_media(tmp, f"in{n}.mp4") for n in range(int(rc.get("inputs", 1)))]
+    svc = pipeline_service(tmp)
+    ir = svc.plan(inputs, case.get("profile", "youtube"), user_requirements=rc.get("requirements") or {}, params={"language": "ja"})
+    path = str(Path(tmp) / "rel.project.json")
+    save_ir(ir, path)
+    first_job = None
+    if rc.get("render_v1"):
+        r = svc.render(load_ir(path), path, approve=["all"])
+        if r["status"] != "COMPLETED":
+            return {"case": case["name"], "ok": False, "failures": [f"v1 render {r['status']}"]}
+        first_job = r["job"]["id"]
+
+    def ir_values(doc: dict) -> dict:
+        concat = next((o for o in doc["video"]["operations"] if o["type"] == "video.concat"), None)
+        pc = next((o for o in (doc.get("color") or {}).get("operations") or [] if o["type"] == "color.primary_correction"), None)
+        return {"transition_duration": ((concat or {}).get("transition") or {}).get("duration"), "saturation": (pc or {}).get("saturation"),
+                "exposure": (pc or {}).get("exposure"), "speed": next((o.get("factor") for o in doc["video"]["operations"] if o["type"] == "video.speed"), None)}
+    for n, rd in enumerate(rc["rounds"], 1):
+        out = svc.revise(load_ir(path), path, feedback=rd["feedback"], user_requirements=rd.get("set"))
+        doc = load_ir(path).doc
+        tag = f"round {n} ({rd['feedback']})"
+        if rd.get("questions"):
+            if out.get("status") != "needs_answers" or out.get("created"):
+                failures.append(f"{tag}: expected questions, got created={out.get('created')} status={out.get('status')}")
+            elif not all(any(w in q["question"] for q in out["questions"]) for w in rd["questions"]):
+                failures.append(f"{tag}: questions {[q['question'] for q in out['questions']]} lack {rd['questions']}")
+            if doc["plan"]["version"] != rd.get("version", doc["plan"]["version"]):
+                failures.append(f"{tag}: version moved to {doc['plan']['version']}")
+            continue
+        if not out.get("created"):
+            failures.append(f"{tag}: no new version ({out.get('reason') or out.get('questions')})")
+            continue
+        if out["version"] != rd["version"]:
+            failures.append(f"{tag}: version {out['version']} != {rd['version']}")
+        req = doc["request"]["args"]["requirements"]
+        if "requirements" in rd and req != rd["requirements"]:
+            failures.append(f"{tag}: requirements {req} != {rd['requirements']}")
+        got = ir_values(doc)
+        for k, v in (rd.get("ir") or {}).items():
+            if got.get(k) != v:
+                failures.append(f"{tag}: IR {k} {got.get(k)!r} != {v!r}")
+        rel = out.get("relative") or {}
+        if "changes" in rd and [[c["key"], c["from"], c["to"]] for c in rel.get("changes") or []] != rd["changes"]:
+            failures.append(f"{tag}: changes {[[c['key'], c['from'], c['to']] for c in rel.get('changes') or []]} != {rd['changes']}")
+        if "reference_version" in rd and (rel.get("reference") or {}).get("version") != rd["reference_version"]:
+            failures.append(f"{tag}: reference {(rel.get('reference') or {})} is not v{rd['reference_version']}")
+        if "render_reuse_version" in rd:
+            rr = out.get("render_reuse") or {}
+            if rr.get("plan_version") != rd["render_reuse_version"] or (first_job and rr.get("job_id") != first_job):
+                failures.append(f"{tag}: render reuse {rr} is not v{rd['render_reuse_version']}'s job {first_job}")
+        fb_ids = doc["revision"]["history"][-1].get("feedback_ids") or []
+        fb = next((f for f in doc["revision"]["feedback"] if f["id"] in fb_ids), {})
+        if not fb.get("relative"):
+            failures.append(f"{tag}: the feedback item does not record how it was resolved")
+        errs = svc.validate(load_ir(path)).errors
+        if errs:
+            failures.append(f"{tag}: IR invalid: {errs[:2]}")
+    want = rc.get("render_last")
+    if want:
+        r = svc.render(load_ir(path), path, approve=["all"])
+        ex = r.get("execution") or {}
+        if r["status"] != want.get("status", "COMPLETED"):
+            failures.append(f"last render {r['status']}")
+        if want.get("resumed_from_v1") and ((r.get("resume") or {}).get("resumed_from") != first_job):
+            failures.append(f"last render resumed from {(r.get('resume') or {}).get('resumed_from')}, not v1's job {first_job}")
+        if "reused_ops" in want and len(ex.get("skipped") or []) != want["reused_ops"]:
+            failures.append(f"last render reused {len(ex.get('skipped') or [])} operation(s), not {want['reused_ops']}")
+        if "ran_ops" in want and len(ex.get("results") or []) != want["ran_ops"]:
+            failures.append(f"last render ran {len(ex.get('results') or [])} operation(s), not {want['ran_ops']}")
+    clear_modes()
+    return {"case": case["name"], "ok": not failures, "failures": failures}
+
+
 def _youtube_pass_case(case: dict) -> dict:
     """ADR-171 (roadmap step 27): the YouTube editing pass on a 5-minute talking-head fixture (a fake file carrying its speech as segments and timed words, a motion
     graphic so the end-screen area has something to guard, a Remotion project installed by the user, a fake remotion-ffmpeg-skill): which of the five parts the plan
@@ -700,6 +783,8 @@ def run_case(case: dict) -> dict:
         return _faces_case(case)
     if case.get("speakers") is not None:   # ADR-086: speaker turns through the fake diarization-skill
         return _speakers_case(case)
+    if case.get("relative") is not None:   # ADR-181 / ADR-182: relative revisions and references (roadmap step 20)
+        return _relative_case(case)
     if case.get("blank_briefs") is not None:   # ADR-150: motion slots of a production with no source media
         return _blank_briefs_case(case)
     if case.get("brief") is not None:

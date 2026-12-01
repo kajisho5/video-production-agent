@@ -92,7 +92,11 @@ class Executor:
                 res.skipped.append(op.id)
                 res.reused[op.id] = rec["output"]
                 for out in op.outputs:
+                    before = paths.get(out)
                     paths[out] = rec["output"]
+                    for k, v in list(paths.items()):   # ADR-182: a name for the same file (a delivery that is the last operation's output) follows it
+                        if before and v == before:
+                            paths[k] = rec["output"]
                 self.log.append(f"skip {op.id} (idempotent, reusing {rec['output']})")
                 self._checkpoint(op, "reused")
                 self._progress(op, index, "reused")
