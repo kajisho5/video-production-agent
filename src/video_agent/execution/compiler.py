@@ -729,8 +729,13 @@ def compile_ir(ir: ProjectIR, job_dir: str, tool_versions: Optional[Dict[str, st
                 theme_ids[name] = f"{subject}_graphics_theme_{name}"
                 paths[theme_ids[name]], keys[theme_ids[name]] = f, ""
                 inputs.append(theme_ids[name])
-            add(tool, lower_graphics_render(tool, op, st["current"], out_id, refs["image"], refs["video"], refs["layer"], theme_ids), inputs, [out_id],
-                list(op.get("decision_ids") or []), st["fp"], skill=GRAPHICS_SKILL)
+            args = lower_graphics_render(tool, op, st["current"], out_id, refs["image"], refs["video"], refs["layer"], theme_ids)
+            outs = [out_id]
+            if (args.get("options") or {}).get("layer_export") is not None:   # ADR-183: the layer files and manifest.json in a folder of this render, inside the job
+                paths[f"{out_id}_layers"] = str(Path(paths[out_id]).parent / f"{out_id}_layers" / "manifest.json")
+                args["options"]["layer_export"] = {"directory": f"{out_id}_layers", **args["options"]["layer_export"]}
+                outs.append(f"{out_id}_layers")
+            add(tool, args, inputs, outs, list(op.get("decision_ids") or []), st["fp"], skill=GRAPHICS_SKILL)
             st["current"] = out_id
         gen = next((op for op in (d.get("captions") or {}).get("operations") or [] if op["asset"] == subject and op["type"] == "captions.generate"), None)
         if gen is not None:

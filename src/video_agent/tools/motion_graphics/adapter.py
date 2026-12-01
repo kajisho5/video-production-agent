@@ -76,6 +76,8 @@ ELEMENT_KEYS = ("id", "type", "start", "end", "parameters", "animation", "style"
 OPTION_KEYS = ("style", "brand_kit", "themes", "theme", "reserved_regions", "layer_export")
 LAYER_EXPORT_KEYS = ("directory", "alpha_codec", "alpha_mode")   # ADR-106: contract layer_export.shape (directory a plain name, resolved inside the workspace)
 LAYER_ALPHA_MODES = ("straight", "premultiplied")
+LAYERS_SCHEMA = f"{SKILL_ID}/layers@1"   # ADR-183: the schema of the layer export's manifest.json (motion-graphics-skill layerexport.LAYERS_MANIFEST_SCHEMA)
+LAYERS_MANIFEST = "manifest.json"
 PARAMETER_TYPES = ("string", "integer", "number", "boolean", "color", "position", "font", "path")
 PRESETS = ("ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow")
 OUTPUT_EXTENSION = ".mp4"
@@ -441,10 +443,10 @@ class MotionGraphicsAdapter(ToolAdapter):
                 raise ToolError("motion-graphics: options.reserved_regions must be {end_screen?, cards?, on_overlap?}")
             out["reserved_regions"] = json.loads(json.dumps(rr))
         if "layer_export" in raw:
-            out["layer_export"] = self._layer_export(raw["layer_export"], workspace)
+            out["layer_export"] = self._layer_export(raw["layer_export"], workspace, paths)
         return out
 
-    def _layer_export(self, raw: Any, workspace: Optional[str]) -> Dict[str, Any]:
+    def _layer_export(self, raw: Any, workspace: Optional[str], paths: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
         """ADR-106 (0.2.17, contract `layer_export`): {directory, alpha_codec?, alpha_mode?}. The agent never takes a path from a plan: `directory`
         is a plain name, sent as that folder inside the workspace (the Skill checks it again with its PathPolicy); the codec and the mode are the
         contract's. Whether the located ffmpeg-skill can make the layers is the Skill's check (TOOL_ERROR ffmpeg_skill_lacks_flag before rendering)."""
@@ -459,6 +461,11 @@ class MotionGraphicsAdapter(ToolAdapter):
         if not workspace:
             raise ToolError("motion-graphics: options.layer_export needs a workspace")
         out: Dict[str, Any] = {"directory": str(Path(workspace).resolve() / name)}
+        planned = (paths or {}).get(name)
+        if planned is not None:   # ADR-183: the name is the plan's NLE_LAYERS output; the compiler planned it as <folder>/manifest.json inside the job
+            if Path(planned).name != LAYERS_MANIFEST or not self._under(planned, workspace):
+                raise ToolError(f"motion-graphics: options.layer_export.directory {name!r} names {planned!r}, not a {LAYERS_MANIFEST} inside the workspace")
+            out["directory"] = str(Path(planned).resolve().parent)
         if "alpha_codec" in raw:
             codecs = sorted(as_dict(le.get("containers")))
             if raw["alpha_codec"] not in codecs:

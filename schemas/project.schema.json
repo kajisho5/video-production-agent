@@ -3912,6 +3912,23 @@
       },
       "reserved_regions": {
        "type": "object"
+      },
+      "layer_export": {
+       "description": "ADR-183: motion-graphics-skill options.layer_export (every element alone on a transparent picture + manifest.json); the folder is the compiler's",
+       "type": "object",
+       "additionalProperties": false,
+       "properties": {
+        "alpha_codec": {
+         "type": "string"
+        },
+        "alpha_mode": {
+         "type": "string",
+         "enum": [
+          "straight",
+          "premultiplied"
+         ]
+        }
+       }
       }
      }
     },

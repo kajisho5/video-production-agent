@@ -415,7 +415,11 @@ def main() -> int:
                            "sha256": "0" * 64 if MODE == "layer_hash_mismatch" else sha(lp), "size": os.path.getsize(lp), "duration": dur, "tool": TYPES[p["type"]]["tool"],
                            "alpha_codec": codec, "alpha_mode": mode, "verified": True, "alpha": {"step": "alpha", "ok": True}, "seconds": 0.01, "tool_commands_observed": []})
         man = os.path.join(le_dir, "manifest.json")
-        Path(man).write_text(json.dumps({"layers": [x["file"] for x in layers]}), encoding="utf-8")
+        # the real manifest's shape (motion-graphics-skill layerexport.manifest_document): file names only, the programme it rebuilds (ADR-183 reads it back)
+        Path(man).write_text(json.dumps({"schema": "motion-graphics/layers@1", "skill": "motion-graphics", "alpha_codec": codec, "alpha_mode": mode,
+                                         "programme": {"file": os.path.basename(out_path), "sha256": digest, "width": width, "height": height, "duration": dur, "fps": "30"},
+                                         "layers": [{k: x[k] for k in ("id", "type", "start", "end", "box", "box_precision", "file", "sha256", "size", "duration", "alpha_codec", "alpha_mode", "verified")}
+                                                    for x in layers], "verified": True}), encoding="utf-8")
         doc["layer_export"] = {"directory": le_dir, "manifest": {"path": man, "sha256": sha(man)}, "alpha_codec": codec, "alpha_mode": mode,
                                "canvas": {"tool": "ffmpeg-skill/background", "operation_id": "c" * 64, "status": "rendered", "output_hash": "d" * 64, "parameters": {}, "seconds": 0.01},
                                "layers": layers, "verified": True}

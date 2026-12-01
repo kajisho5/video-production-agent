@@ -23,6 +23,7 @@ from .html_layer import PARAMS as HTML_LAYER_PARAMS, SKILL as HTML_LAYER_SKILL, 
 from .documents import SKILL as DOCUMENT_SKILL, SUBJECT as DOCUMENT_SUBJECT
 from .bgm import BGM_INPUT, BGM_OUTPUT, SUBJECT as BGM_SUBJECT, ir_bgm, skill_of as bgm_skill_of
 from .faces import BLUR_SKILL as FACE_BLUR_SKILL, COMPOSITE_SKILL as FACE_COMPOSITE_SKILL, SEGMENT_SKILL as FACE_SEGMENT_SKILL, SUBJECT as FACE_SUBJECT, ir_redact_faces
+from .finishing import GRAPHICS_LAYERS_SCHEMA
 from .finishing import (COLOR_OPERATIONS, COLOR_ORDER, ELEMENT_TYPES, GRAPHICS_SKILL, THUMBNAIL_FRAME_SKILL, THUMBNAIL_SKILLS, ir_color_operation,
                         ir_graphics_render, ir_thumbnail, picture_size, thumbnail_layout)
 from .thumbnail_features import PRESETS, choose_ranked_frame, faces_on_picture, inside_keep
@@ -186,15 +187,19 @@ def build_plan(decisions: List[Decision], analysis: AnalysisResult, tools: Dict[
             graphics_ops.append(ir_graphics_render(subject, elements, [d.id for d in g_decs] + ([o_dec.id] if o_dec is not None else []), current_of[subject], out_id, scope=scope,
                                                    options=dict(o_dec.params["options"]) if o_dec is not None else None))
             order += 1
+            layer_export = bool(((o_dec.params.get("options") or {}) if o_dec is not None else {}).get("layer_export"))   # ADR-183: the elements alone, beside the render
             st = ProductionStep(id=f"step_graphics_{subject}", order=order, skill=GRAPHICS_SKILL, tool=tool_for(GRAPHICS_SKILL),
                                 inputs=[current_of[subject]] + ([html_layer_id(subject)] if hl_step else []),
-                                params={"asset": subject, "elements": [e["id"] for e in elements]}, outputs=[out_id],
+                                params={"asset": subject, "elements": [e["id"] for e in elements]}, outputs=[out_id] + ([f"{out_id}_layers"] if layer_export else []),
                                 depends_on=([last_of[subject]] if last_of.get(subject) else []) + ([hl_step] if hl_step else []),
                                 evidence=evidence_of([d.id for d in g_decs] + ([o_dec.id] if o_dec is not None else [])),
                                 decision_ids=[d.id for d in g_decs] + ([o_dec.id] if o_dec is not None else []), decision_id=g_decs[0].id, temporal_scope=scope)
             steps.append(st)
+            if layer_export:   # ADR-183: motion-graphics-skill's manifest.json of the layer files, a planned NLE_LAYERS output read back by QA
+                outputs.append({"role": "NLE_LAYERS", "logical": f"{out_id}_layers", "format": GRAPHICS_LAYERS_SCHEMA,
+                                "expected": {"source": subject, "composite": out_id, "elements": [e["id"] for e in elements]}})
             current_of[subject], last_of[subject] = out_id, st.id
-            summary.append(f"Render {len(elements)} graphics element(s) on {subject}")
+            summary.append(f"Render {len(elements)} graphics element(s) on {subject}" + (", each element also alone on a transparent picture (one file per element + manifest)" if layer_export else ""))
         for d in decided(subject, "subtitle.generate"):
             scope = dict(scope_of.get(subject) or {"start": 0.0, "end": durations.get(subject, 0.0)})
             speed = next((float(op["factor"]) for op in video_ops if op.get("asset") == subject and op.get("type") == "video.speed"), 1.0)
@@ -909,7 +914,7 @@ def build_plan(decisions: List[Decision], analysis: AnalysisResult, tools: Dict[
                 ids = [d.id] + ex_ids
                 if not any(x["id"] == t["id"] for x in delivery):
                     delivery.append({"id": t["id"], "preset": t.get("preset"), "platform": t.get("platform", "custom"), "artifact_type": t.get("artifact_type", "MASTER"), "decision_ids": ids,
-                                     **{k: t[k] for k in ("set", "alpha_mode", "key", "qc", "aspect", "loudness") if k in t}})   # ADR-162: what a delivery preset adds
+                                     **{k: t[k] for k in ("set", "alpha_mode", "key", "qc", "aspect", "loudness", "loop_seam", "stinger") if k in t}})   # ADR-162: what a delivery preset adds (ADR-184: loop_seam, stinger)
                 art = f"{subject}_delivery_{t['id']}"
                 if t.get("loudness"):   # ADR-176: one loudness version of the finished picture (the video stream-copied), checked against its own target
                     lv = t["loudness"]
