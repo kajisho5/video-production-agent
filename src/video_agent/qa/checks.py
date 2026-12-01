@@ -18,6 +18,7 @@ from ..media.analysis import loudness_facts, probe_facts
 from ..models import Incident, ToolResult
 from ..tools.base import ToolAdapter, ToolError
 from ..tools.remotion.adapter import LAYERS_SCHEMA
+from ..tools.motion_graphics.adapter import LAYERS_SCHEMA as GRAPHICS_LAYERS_SCHEMA
 
 
 @dataclass
@@ -308,6 +309,8 @@ def run_qa(adapter: ToolAdapter, ir_doc: Dict[str, Any], paths: Dict[str, str], 
                 rep.items.extend(stinger_items(ir_doc, subject, art, path, paths, results, stinger_cfg, tools, measure))
             if t.get("key") and t.get("preset"):   # ADR-162: a key-fill pair: the key against the fill's alpha / the fill black outside the key, every frame
                 rep.items.extend(key_fill_items(art, path, paths.get(f"{art}_key"), tools, measure))
+            if t.get("preset") and (t.get("loop_seam") or t.get("stinger")):   # ADR-184: the delivered graphic as a loop / a stinger, qc-skill's material checks
+                rep.items.extend(material_items(art, path, t, tools, measure))
             if loop_cfg is not None and qc_checks.bed_mix_subject(ir_doc) == asset_id:   # ADR-112: the seams of the bed this deliverable carries
                 rep.items.extend(loop_seam_items(art, paths, results, loop_cfg, tools, measure, loop_memo))
             for i in rep.items[start_idx:]:
@@ -339,6 +342,10 @@ def run_qa(adapter: ToolAdapter, ir_doc: Dict[str, Any], paths: Dict[str, str], 
                 qc_items(art, path, "subtitle")
             elif o["role"] == "TIMELINE":   # ADR-052: the timeline document the agent itself reads back (the clip count of an OTIO file)
                 rep.items.extend(_timeline_items(art, path, o))
+            elif o["role"] == "NLE_LAYERS" and o.get("format") == GRAPHICS_LAYERS_SCHEMA:   # ADR-183: motion-graphics-skill's element layers, read back from disk
+                comp_path = paths.get(str((o.get("expected") or {}).get("composite") or ""))
+                rep.items.extend(_graphics_layers_items(art, path, comp_path, (o.get("expected") or {}).get("elements")))
+                rep.items.extend(_graphics_layers_frames(art, path, comp_path, tools, measure))
             elif o["role"] == "NLE_LAYERS":   # ADR-175: the alpha layer files of the manifest, read back from disk
                 rep.items.extend(_nle_layers_items(art, path, paths.get(str((o.get("expected") or {}).get("composite") or "")), results))
             elif o["role"] == "THUMBNAIL_LAYERS":   # ADR-104: every layer the manifest names is on disk with its sha256
@@ -363,10 +370,13 @@ def _nle_layers_items(art: str, path: str, composite: Optional[str], results: Li
     except (OSError, ValueError):
         return [QAItem("delivery", "nle_layers", "FAIL", "unreadable", f"a {LAYERS_SCHEMA} manifest", artifact=art)]
     rows = [x for x in doc.get("layers") or [] if isinstance(x, dict)]
+    skipped = [x for x in rows if x.get("file") is None and isinstance(x.get("skipped"), str) and x["skipped"] and not x.get("times")]   # ADR-183: a group with nothing on screen
+    rows = [x for x in rows if not any(x is y for y in skipped)]
     missing = [os.path.basename(str(x.get("file"))) for x in rows if not x.get("file") or not os.path.isfile(str(x["file"]))]
     odd = [str(x.get("group")) for x in rows if x.get("frames") != doc.get("frames")]
     ok = doc.get("schema") == LAYERS_SCHEMA and bool(rows) and not missing and not odd
-    items = [QAItem("delivery", "nle_layers", "PASS" if ok else "FAIL", f"{len(rows)} layer(s) of {doc.get('frames')} frames at {doc.get('fps')} fps" + (f", missing {missing}" if missing else "") + (f", frames differ in {odd}" if odd else ""),
+    items = [QAItem("delivery", "nle_layers", "PASS" if ok else "FAIL", f"{len(rows)} layer(s) of {doc.get('frames')} frames at {doc.get('fps')} fps" + (f", missing {missing}" if missing else "") + (f", frames differ in {odd}" if odd else "")
+                    + (f" ({len(skipped)} group(s) with nothing on screen: {', '.join(str(x.get('group')) for x in skipped)})" if skipped else ""),
                     "every layer file on disk, all with the manifest's frame count", artifact=art, fix_hint="" if ok else "render the layers again")]
     comp = next((as_comp for r in results or [] if r.ok and isinstance(r.data, dict) and (as_comp := (r.data.get("layers") or {}).get("composite"))), None)
     if comp and composite:
@@ -374,6 +384,66 @@ def _nle_layers_items(art: str, path: str, composite: Optional[str], results: Li
         items.append(QAItem("delivery", "nle_layers_composite", "PASS" if same else "FAIL", os.path.basename(str(comp)), os.path.basename(composite), artifact=art,
                             fix_hint="" if same else "the manifest names another composite than the planned render"))
     return items
+
+
+def _graphics_layers_items(art: str, path: str, composite: Optional[str], elements: Optional[List[str]]) -> List[QAItem]:
+    """ADR-183: motion-graphics-skill's layer export manifest (motion-graphics/layers@1) read back by the agent: one layer per planned element, every file beside the
+    manifest with the sha256 it states, each verified by the Skill (the media engine read its alpha back) and as long as the programme; the programme it names is the
+    planned render, by its sha256. The adapter admitted the same files when the step ran; this agent does not decode the layers (no pixel check of them)."""
+    try:
+        doc = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return [QAItem("delivery", "nle_layers", "FAIL", "unreadable", f"a {GRAPHICS_LAYERS_SCHEMA} manifest", artifact=art)]
+    rows = [x for x in doc.get("layers") or [] if isinstance(x, dict)]
+    folder = os.path.dirname(path)
+    prog = doc.get("programme") if isinstance(doc.get("programme"), dict) else {}
+    bad: List[str] = []
+    for x in rows:
+        f = os.path.join(folder, os.path.basename(str(x.get("file") or "")))
+        if not x.get("file") or not os.path.isfile(f) or _sha256(f) != str(x.get("sha256") or "").split(":")[-1]:
+            bad.append(f"{x.get('id')}: missing or changed")
+        elif x.get("verified") is not True:
+            bad.append(f"{x.get('id')}: alpha not verified")
+        elif isinstance(x.get("duration"), (int, float)) and isinstance(prog.get("duration"), (int, float)) and abs(float(x["duration"]) - float(prog["duration"])) > 0.05:
+            bad.append(f"{x.get('id')}: {x['duration']} s, the programme {prog['duration']} s")
+    ids = sorted(str(x.get("id")) for x in rows)
+    want = sorted(elements) if elements else ids
+    ok = doc.get("schema") == GRAPHICS_LAYERS_SCHEMA and bool(rows) and not bad and ids == want
+    items = [QAItem("delivery", "nle_layers", "PASS" if ok else "FAIL", f"{len(rows)} element layer(s) ({doc.get('alpha_codec')}, alpha {doc.get('alpha_mode')})" + (f", {bad}" if bad else "")
+                    + ("" if ids == want else f", layers {ids} for elements {want}"), "one verified layer per element, every file on disk with its sha256, as long as the programme",
+                    artifact=art, fix_hint="" if ok else "render the graphics again")]
+    if composite and os.path.isfile(composite):
+        same = str(prog.get("sha256") or "").split(":")[-1] == _sha256(composite)
+        items.append(QAItem("delivery", "nle_layers_composite", "PASS" if same else "FAIL", str(prog.get("file")), os.path.basename(composite), artifact=art,
+                            fix_hint="" if same else "the manifest names another programme than the planned render"))
+    return items
+
+
+def _graphics_layers_frames(art: str, path: str, composite: Optional[str], tools: Dict[str, str], measure: Any) -> List[QAItem]:
+    """ADR-183: each element layer probed by the media engine against the composite it rebuilds: the same frame rate and the same frame count, so a layer laid on
+    the clean picture in an editor lines up frame for frame (measured: motion-graphics-skill 1.0.0 draws a 30000/1001 programme's layers at 2997/100, one frame
+    longer over 4 s; that is a FAIL here, never a pass on the manifest's word)."""
+    try:
+        doc = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    if not composite or not os.path.isfile(composite) or not tools.get("media_probe"):
+        return [QAItem("delivery", "nle_layers_frames", "WARN", "not checked: no composite or no probe tool", "every layer at the composite's frame rate and frame count", artifact=art)]
+
+    def grid(p: str) -> Optional[Tuple[str, Any]]:
+        r = measure(tools["media_probe"], {"inputs": [p]}, kind="media_probe", artifact=art)
+        d = r.data if isinstance(r.data, dict) else {}
+        o = d.get("observation")
+        v = (probe_facts(dict(o.get("data") or {}) if isinstance(o, dict) and isinstance(o.get("data"), dict) else d).get("video") or {}) if r.ok else {}
+        return (str(v.get("r_frame_rate") or v.get("fps")), v.get("nb_frames")) if v else None
+    want = grid(composite)
+    folder = os.path.dirname(path)
+    got = {str(x.get("id")): grid(os.path.join(folder, os.path.basename(str(x.get("file") or "")))) for x in doc.get("layers") or [] if isinstance(x, dict)}
+    odd = {k: v for k, v in got.items() if v is None or want is None or v[0] != want[0] or (v[1] is not None and want[1] is not None and int(v[1]) != int(want[1]))}
+    shown = lambda g: "unreadable" if g is None else f"{g[0]} fps, {g[1] if g[1] is not None else '?'} frames"   # noqa: E731
+    return [QAItem("delivery", "nle_layers_frames", "FAIL" if odd else "PASS", "; ".join(f"{k}: {shown(v)}" for k, v in sorted(odd.items())) if odd else f"{len(got)} layer(s) at {shown(want)}",
+                   f"every layer at the composite's {shown(want)}", artifact=art, fix_hint="" if not odd else "the layers do not line up frame for frame with the composite: "
+                   "re-time them in the editor or render the graphics at a whole-number frame rate")]
 
 
 def _layers_items(art: str, path: str) -> List[QAItem]:
@@ -538,6 +608,31 @@ def key_fill_items(art: str, path: str, key_path: Optional[str], tools: Dict[str
         hint = "install / fix qc-skill (VIDEO_AGENT_QC_DIR) and render again to run the check" if "not installed" in why else "see the qc-skill error"
         return [QAItem("qc", "video.key_fill_match", "WARN", f"not checked: {why}", exp, kind="judgement", artifact=art, fix_hint=hint)]
     return _qc_check_items(data, art, KEY_FILL_CHECKS, KEY_FILL_FINDINGS, exp, "key / fill pair")
+
+
+def material_items(art: str, path: str, t: Dict[str, Any], tools: Dict[str, str], measure: Any) -> List[QAItem]:
+    """ADR-184: qc-skill's material checks on one delivered graphic of a delivery preset, in one request: `rules.video.loop_seam` (the whole file is the loop, its last
+    frame against its first, judged by the ratio the user set) and `rules.video.stinger` without a file (the input is the stinger: its alpha at the stated cut point,
+    and the cut point inside the stated cover). A file qc-skill cannot be asked about is a WARN that says why, never a silent pass."""
+    from ..agent import delivery_presets as dp
+    rules: Dict[str, Any] = {}
+    checks: Tuple[str, ...] = ()
+    findings: Tuple[str, ...] = ()
+    words: List[str] = []
+    if t.get("loop_seam"):
+        rules["loop_seam"] = {"max_seam_ratio": float(t["loop_seam"]["max_seam_ratio"])}
+        checks, findings = checks + dp.LOOP_SEAM_CHECKS, findings + dp.LOOP_SEAM_FINDINGS
+        words.append(f"the loop's last frame runs into its first within {float(t['loop_seam']['max_seam_ratio']):g} x the step inside the loop")
+    if t.get("stinger"):
+        rules["stinger"] = {k: (dict(v) if isinstance(v, dict) else v) for k, v in t["stinger"].items()}
+        checks, findings = checks + dp.STINGER_CHECKS, findings + dp.STINGER_FINDINGS
+        words.append(f"the stinger covers the picture at its cut point {float(t['stinger']['cut_point']):g} s" + (" inside its stated cover" if t["stinger"].get("cover") else ""))
+    exp = "; ".join(words)
+    data, why = _qc_check_run(tools, measure, {"input": path, "kind": "video", "rules": {"video": rules}}, _sha256(path), "video")
+    if data is None:
+        hint = "install / fix qc-skill (VIDEO_AGENT_QC_DIR) and render again to run the check" if "not installed" in why else "see the qc-skill error"
+        return [QAItem("qc", c, "WARN", f"not checked: {why}", exp, kind="judgement", artifact=art, fix_hint=hint) for c in checks if c in (t.get("qc") or checks)]
+    return _qc_check_items(data, art, checks, findings, exp, "delivered graphic")
 
 
 def loop_seam_items(art: str, paths: Dict[str, str], results: List[ToolResult], cfg: Dict[str, Any], tools: Dict[str, str], measure: Any,

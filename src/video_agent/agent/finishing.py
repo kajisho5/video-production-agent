@@ -165,7 +165,11 @@ STYLE_PRESETS = tuple(str(n) for n in (_MOTION_CONTRACT.get("style_presets") or 
 STYLE_ROLES = tuple(str(n) for n in (_MOTION_CONTRACT.get("style_presets") or {}).get("roles") or ())
 TEXT_FIT: Dict[str, Any] = dict(_MOTION_CONTRACT.get("text_fit") or {})
 FIT_TYPES = tuple(str(t) for t in TEXT_FIT.get("applies_to") or ())
-MOTION_OPTION_KEYS = ("motion.style", "motion.brand_kit", "motion.themes", "motion.theme", "motion.reserved_regions")
+MOTION_OPTION_KEYS = ("motion.style", "motion.brand_kit", "motion.themes", "motion.theme", "motion.reserved_regions", "motion.layer_export")
+# ADR-183: `motion.layer_export=true` asks motion-graphics-skill's options.layer_export: every element of the render also drawn alone on a transparent picture
+# (one file per element + manifest.json). The plan states the codec and the alpha mode (the Skill's own defaults); the folder is the compiler's, in the job
+LAYER_EXPORT_OPTIONS = {"alpha_codec": "prores4444", "alpha_mode": "straight"}
+GRAPHICS_LAYERS_SCHEMA = "motion-graphics/layers@1"   # the manifest's schema (the motion-graphics adapter's LAYERS_SCHEMA; tests/test_delivery_presets_layers_qc.py ties the two)
 FADE_TYPES = tuple(t for a in _MOTION_CONTRACT.get("animations") or [] if a.get("kind") == "fade" for t in a.get("applies_to") or [])
 MOTION_KEYS: Dict[str, Tuple[str, ...]] = {
     typ: (base,) + tuple(f"{base}.{p}" for p in MOTION_ELEMENT_SPECS[typ]["parameters"] if p != main) + (f"{base}.start", f"{base}.end")
@@ -582,6 +586,8 @@ def parse_motion_options(m: Dict[str, Requirement]) -> Dict[str, Any]:
         if "on_overlap" in rr:
             out_rr["on_overlap"] = _token(rr["on_overlap"], "motion.reserved_regions.on_overlap", re.compile("^(report|refuse)$"), "report or refuse")
         opts["reserved_regions"] = out_rr
+    if "motion.layer_export" in given and _bool(given["motion.layer_export"].value, "motion.layer_export"):   # ADR-183
+        opts["layer_export"] = dict(LAYER_EXPORT_OPTIONS)
     return {"options": opts, "requirements": list(given.values())}
 
 

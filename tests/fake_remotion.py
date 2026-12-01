@@ -94,10 +94,13 @@ def main(argv):
                 n = frames - 1 if (MODE == "layers_short" and k == 1) else frames
                 rows.append({"group": g, "order": k, "file": str(f), "position": {"x": 0, "y": 0, "width": 1920, "height": 1080}, "times": [{"start": 0.0, "end": 1.0, "from_frame": 0, "end_frame": 30}],
                              "codec": "prores 4444", "pix_fmt": "yuv420p" if MODE == "layers_flat" else "yuva444p12le", "frames": n})
+            if o["comp"] == "Titled":   # ADR-183: the real 0.21.0 lists a group with nothing on screen in this timeline with no file and its reason
+                rows.append({"group": "chapters", "order": len(rows), "file": None, "position": {"x": 0, "y": 0, "width": 1920, "height": 1080}, "times": [],
+                             "skipped": "nothing of this group shows in this timeline"})
             man = Path(str(stem) + ".layers.json")
             man.write_text(json.dumps({"schema": "remotion-ffmpeg-skill/layers@1", "composition": o["comp"], "composite": str(render), "fps": 30.0, "width": 1920, "height": 1080,
                                        "frames": frames, "duration": frames / 30, "base": {"source": src, "background": None, "fit": "contain"}, "layers": rows}), encoding="utf-8")
-            layers = {"manifest": str(man), "files": [r["file"] for r in rows]}
+            layers = {"manifest": str(man), "files": [r["file"] for r in rows if r["file"]]}
         emit({"status": "completed", "dry_run": False, "output": shown, "timeline": str(out_dir / f"{Path(src).stem}.timeline.json"), "render": shown, "layers": layers,
               "deliverable": None, "look": str(out_dir / "sheet.png"), "verified": MODE != "unverified", "warnings": [],
               "steps": [{"step": "measure", "status": "completed", "output": "t.json", "command": "analyze.py"}, {"step": "draw", "status": "completed", "output": str(render), "command": "render.py"}]})

@@ -17,7 +17,7 @@ request document is appended to. Never runs ffprobe / ffmpeg, never imports qc_s
 The opt-in stinger (1.2.0) and loop-seam (1.3.0) checks run only when their rule is in the request, like the real Skill: the cover check from
 the rule itself, the opacity from FAKE_QC_STINGER (ok | not_opaque | unknown), the cut-frame difference from FAKE_QC_CUT_DIFF (default 0.0,
 judged only with max_cut_frame_difference), the seam facts from FAKE_QC_SEAM_CLICK / _LEVEL / _BAND (defaults 1.0 / 0.3 / 1.0) or
-FAKE_QC_SEAM=unknown. A stinger `file` is resolved like an input (MISSING_INPUT / PATH_NOT_ALLOWED) and fingerprinted (provenance.stinger_input)."""
+FAKE_QC_SEAM=unknown; the video loop seam (1.4.0) from FAKE_QC_VIDEO_SEAM_RATIO (default 1.0, judged only with max_seam_ratio). A stinger `file` is resolved like an input (MISSING_INPUT / PATH_NOT_ALLOWED) and fingerprinted (provenance.stinger_input)."""
 from __future__ import annotations
 
 import hashlib
@@ -287,7 +287,7 @@ def main() -> int:
         ms += [measurement("delivery.extension", Path(src).suffix.lstrip("."), None, "OBSERVED")]
     prefixes = {"video": ("video.",), "audio": ("audio.",), "subtitle": ("subtitle.",), "delivery": ("video.", "audio.", "subtitle.", "delivery.")}[kind]
     checks, findings = [], []
-    opt_in = {"video.vmaf_meets_minimum", "video.ssim_meets_minimum", "video.psnr_meets_minimum", "video.cuts_match_expected"} | {c for c in CONTRACT["checks"] if c.startswith(("video.stinger_", "audio.loop_seam_")) or c == "video.key_fill_match"}
+    opt_in = {"video.vmaf_meets_minimum", "video.ssim_meets_minimum", "video.psnr_meets_minimum", "video.cuts_match_expected"} | {c for c in CONTRACT["checks"] if c.startswith(("video.stinger_", "audio.loop_seam_")) or c in ("video.key_fill_match", "video.loop_seam_within_limit")}
     if operation in ("check", "validate"):
         opted = {f"video.{m}_meets_minimum" for m in metrics}
         for cid in CONTRACT["checks"]:
@@ -302,6 +302,15 @@ def main() -> int:
                 findings.append({"code": "VIDEO_KEY_FILL_MISMATCH", "category": "video", "severity": "FAIL", "message": "the key differs from the fill's alpha in 3 frames", "check_id": "video.key_fill_match"})
         if seam_rule:
             seam_checks(seam_rule, f["duration"], checks, findings, ms)
+        vloop = (vrule.get("loop_seam") or None) if kind in ("video", "delivery") else None
+        if vloop and vloop.get("max_seam_ratio") is not None:   # qc-skill ADR-026: the seam ratio from FAKE_QC_VIDEO_SEAM_RATIO (default 1.0); the fake reads no pixel
+            ratio = float(os.environ.get("FAKE_QC_VIDEO_SEAM_RATIO", "1.0"))
+            jump = ratio > float(vloop["max_seam_ratio"])
+            ms.append(measurement("video.loop_seam", {"measured": True, "ratio": ratio, "still": False}, None, "ffmpeg:rawvideo"))
+            checks.append(check("video.loop_seam_within_limit", "FAIL" if jump else "PASS", ["VIDEO_LOOP_SEAM_JUMP"] if jump else []))
+            if jump:
+                findings.append({"code": "VIDEO_LOOP_SEAM_JUMP", "category": "video", "severity": "FAIL", "message": f"the loop's last frame -> its first steps {ratio} times the median step inside",
+                                 "check_id": "video.loop_seam_within_limit"})
         if vrule.get("expected_cuts"):   # qc-skill video.cuts_match_expected (opt-in by the rule): FAKE_QC_CUT_MISMATCH = the planned cut (seconds) the picture does not show
             bad_at = [float(x) for x in os.environ.get("FAKE_QC_CUT_MISMATCH", "").split(",") if x.strip()]
             wrong = [t for t in vrule["expected_cuts"] if any(abs(float(t) - b) <= 0.01 for b in bad_at)]

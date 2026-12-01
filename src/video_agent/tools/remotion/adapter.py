@@ -570,6 +570,9 @@ class RemotionAdapter(ToolAdapter):
         except (OSError, ValueError):
             return None, [f"{os.path.basename(want['manifest'])} is not JSON"]
         rows = [as_dict(x) for x in doc.get("layers") or []]
+        # ADR-183 (measured on 0.21.0, Titled): a group with nothing on screen in this timeline is listed with no file and its reason (`skipped`); it is not a layer
+        skipped = [r for r in rows if r.get("file") is None and isinstance(r.get("skipped"), str) and r["skipped"] and not r.get("times")]
+        rows = [r for r in rows if not any(r is x for x in skipped)]
         if doc.get("schema") != LAYERS_SCHEMA:
             why.append(f"manifest schema {doc.get('schema')!r} is not {LAYERS_SCHEMA}")
         if doc.get("composition") != b["comp"]:
@@ -591,7 +594,8 @@ class RemotionAdapter(ToolAdapter):
                 why.append(f"layer {r.get('group')!r} is {r.get('codec')!r} {r.get('pix_fmt')!r}, not ProRes with an alpha plane")
         out = {"manifest": want["manifest"], "directory": want["directory"], "files": [str(r.get("file")) for r in rows], "groups": [r.get("group") for r in rows],
                "frames": frames, "fps": doc.get("fps"), "width": doc.get("width"), "height": doc.get("height"), "codec": sorted({str(r.get("codec")) for r in rows}),
-               "pix_fmt": sorted({str(r.get("pix_fmt")) for r in rows}), "composite": doc.get("composite")}
+               "pix_fmt": sorted({str(r.get("pix_fmt")) for r in rows}), "composite": doc.get("composite"),
+               "skipped": [{"group": r.get("group"), "reason": r.get("skipped")} for r in skipped]}
         return out, why
 
 
