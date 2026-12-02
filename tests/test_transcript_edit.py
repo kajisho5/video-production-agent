@@ -118,11 +118,11 @@ class AdapterTests(unittest.TestCase):
             st.obj.select(tr, "delete", words=[[2, 2]])
 
     def test_check_ripple(self):
-        doc = {"schema": "video-editing/ripple-result@1", "skill": {"version": "0.10.0"}, "applied": False, "rule": {"version": "ripple@1"},
+        doc = {"schema": "video-editing/ripple-result@1", "skill": {"version": "0.10.1"}, "applied": False, "rule": {"version": "ripple@1"},
                "source": {"frames": 250}, "cuts": [{"id": "c1", "source_in": {"frame": 35}, "source_out": {"frame": 48}}],
                "events": [{"record_in": {"frame": 0}, "record_out": {"frame": 35}}, {"record_in": {"frame": 35}, "record_out": {"frame": 237}}],
                "record": {"frames": 237}, "edit_request": {"project": {"operations": [{"type": "CONDENSE"}]}}}
-        self.assertEqual(ve_adapter.check_ripple(doc, "0.10.0"), [])
+        self.assertEqual(ve_adapter.check_ripple(doc, "0.10.1"), [])
         self.assertTrue(ve_adapter.check_ripple(dict(doc, applied=True)))
         self.assertTrue(ve_adapter.check_ripple(dict(doc, cuts=[{"id": "c1", "source_in": {"frame": 48}, "source_out": {"frame": 35}}])))
         self.assertTrue(ve_adapter.check_ripple(dict(doc, record={"frames": 1})))
