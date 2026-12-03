@@ -11,10 +11,10 @@
     },
     "audio-production": {
       "repo": "kajisho5/audio-production-skill",
-      "tag": "v1.6.0",
-      "sha": "41663792a5fc584b489541cbf6d1042475a6f695",
-      "version": "1.6.0",
-      "pin": "src/video_agent/tools/audio_production/contract_1.6.0.json"
+      "tag": "v1.6.1",
+      "sha": "a1fc06f185d72c196b7f02cc94250165143a04d8",
+      "version": "1.6.1",
+      "pin": "src/video_agent/tools/audio_production/contract_1.6.1.json"
     },
     "blender": {
       "repo": "kajisho5/blender-skill",
@@ -109,10 +109,10 @@
     },
     "remotion-ffmpeg": {
       "repo": "kajisho5/remotion-ffmpeg-skill",
-      "tag": "v0.21.0",
-      "sha": "3b68fdb2224765e8249e0ead079737e992028296",
-      "version": "0.21.0",
-      "pin": "src/video_agent/tools/remotion/contract_0.21.0.json"
+      "tag": "v0.21.1",
+      "sha": "104fdd1f62d122d4decba8759fc7e56c475af1f5",
+      "version": "0.21.1",
+      "pin": "src/video_agent/tools/remotion/contract_0.21.1.json"
     },
     "slide-sync": {
       "repo": "kajisho5/slide-sync-skill",
@@ -144,17 +144,17 @@
     },
     "transcription": {
       "repo": "kajisho5/transcription-skill",
-      "tag": "v0.16.1",
-      "sha": "3bbed392ef99f1c397aa32d7e78a2705f47ca425",
-      "version": "0.16.1",
-      "pin": "src/video_agent/tools/transcription/contract_0.16.1.json"
+      "tag": "v0.16.2",
+      "sha": "521f577de9cc30c040412e97f36ad55feba4d070",
+      "version": "0.16.2",
+      "pin": "src/video_agent/tools/transcription/contract_0.16.2.json"
     },
     "video-editing": {
       "repo": "kajisho5/video-editing-skill",
-      "tag": "v0.10.0",
-      "sha": "aa3cc6fcc7fdebdf0c7b6aa2334904c751f05d44",
-      "version": "0.10.0",
-      "pin": "src/video_agent/tools/video_editing/contract_0.10.0.json"
+      "tag": "v0.10.1",
+      "sha": "38301b2a902c049bbe9621603ee65b9feec598a0",
+      "version": "0.10.1",
+      "pin": "src/video_agent/tools/video_editing/contract_0.10.1.json"
     },
     "voice-enhance": {
       "repo": "kajisho5/voice-enhance-skill",
