@@ -11,10 +11,10 @@
     },
     "audio-production": {
       "repo": "kajisho5/audio-production-skill",
-      "tag": "v1.6.1",
-      "sha": "a1fc06f185d72c196b7f02cc94250165143a04d8",
-      "version": "1.6.1",
-      "pin": "src/video_agent/tools/audio_production/contract_1.6.1.json"
+      "tag": "v1.7.0",
+      "sha": "85e3d976385537f164996a571ad7664ec289c917",
+      "version": "1.7.0",
+      "pin": "src/video_agent/tools/audio_production/contract_1.7.0.json"
     },
     "blender": {
       "repo": "kajisho5/blender-skill",
@@ -32,24 +32,24 @@
     },
     "detection": {
       "repo": "kajisho5/detection-skill",
-      "tag": "v0.2.7",
-      "sha": "eeb0bf0d8000bbbd0e1004305b35cdddf54a53f3",
-      "version": "0.2.7",
-      "pin": "src/video_agent/tools/detection/contract_0.2.7.json"
+      "tag": "v0.2.8",
+      "sha": "3b5ca8415d43c1f8f675056bb5ec02c4fb8f25c1",
+      "version": "0.2.8",
+      "pin": "src/video_agent/tools/detection/contract_0.2.8.json"
     },
     "diarization": {
       "repo": "kajisho5/diarization-skill",
-      "tag": "v1.0.1",
-      "sha": "e49556e997e61c3fb7a882439f5fba796030a880",
-      "version": "1.0.1",
-      "pin": "src/video_agent/tools/diarization/contract_1.0.1.json"
+      "tag": "v1.0.2",
+      "sha": "231f1fefb10c2b8137bef7b100e8df26dc9a7674",
+      "version": "1.0.2",
+      "pin": "src/video_agent/tools/diarization/contract_1.0.2.json"
     },
     "dubbing": {
       "repo": "kajisho5/dubbing-skill",
-      "tag": "v1.1.3",
-      "sha": "2d5804c2018e4ecc6dc4226d97e0fd1802743eb8",
-      "version": "1.1.3",
-      "pin": "src/video_agent/tools/dubbing/contract_1.1.3.json"
+      "tag": "v1.1.4",
+      "sha": "bc9a730f7391188c28d35a7891ae06d6e8d9d3d2",
+      "version": "1.1.4",
+      "pin": "src/video_agent/tools/dubbing/contract_1.1.4.json"
     },
     "hyperframes": {
       "repo": "kajisho5/hyperframes-skill",
@@ -67,10 +67,10 @@
     },
     "ingest": {
       "repo": "kajisho5/ingest-skill",
-      "tag": "v1.1.0",
-      "sha": "9f5247e46c02b3b8707aa6bcff10b63a75899013",
-      "version": "1.1.0",
-      "pin": "src/video_agent/tools/ingest/contract_1.1.0.json"
+      "tag": "v1.1.1",
+      "sha": "2cf296f99ade63d1ff7e6f88ae3d582073224c74",
+      "version": "1.1.1",
+      "pin": "src/video_agent/tools/ingest/contract_1.1.1.json"
     },
     "media-analysis": {
       "repo": "kajisho5/media-analysis-skill",
@@ -81,24 +81,24 @@
     },
     "motion-graphics": {
       "repo": "kajisho5/motion-graphics-skill",
-      "tag": "v1.0.0",
-      "sha": "a7b92dcb395c309d17ef835e5a0c068ad6441626",
-      "version": "1.0.0",
-      "pin": "src/video_agent/tools/motion_graphics/contract_1.0.0.json"
+      "tag": "v1.1.0",
+      "sha": "c144a2ffaf64477ef54b4727c1805f90a43d329e",
+      "version": "1.1.0",
+      "pin": "src/video_agent/tools/motion_graphics/contract_1.1.0.json"
     },
     "nle-bridge": {
       "repo": "kajisho5/nle-bridge-skill",
-      "tag": "v0.1.4",
-      "sha": "3f1a0bd3535fd069083f868fda5d96191399700e",
-      "version": "0.1.4",
-      "pin": "src/video_agent/tools/nle_bridge/contract_0.1.4.json"
+      "tag": "v0.1.5",
+      "sha": "0bffc614bc2f5b272a9921f517b827872e498b78",
+      "version": "0.1.5",
+      "pin": "src/video_agent/tools/nle_bridge/contract_0.1.5.json"
     },
     "publish": {
       "repo": "kajisho5/publish-skill",
-      "tag": "v1.0.0",
-      "sha": "ec82a9634e638279d0eba7e4fc370c5650b9b944",
-      "version": "1.0.0",
-      "pin": "src/video_agent/tools/publish/contract_1.0.0.json"
+      "tag": "v1.0.1",
+      "sha": "2a9a6f32e9641aa98b62cfa7652e850a14427d04",
+      "version": "1.0.1",
+      "pin": "src/video_agent/tools/publish/contract_1.0.1.json"
     },
     "qc": {
       "repo": "kajisho5/qc-skill",
@@ -116,17 +116,17 @@
     },
     "slide-sync": {
       "repo": "kajisho5/slide-sync-skill",
-      "tag": "v0.1.3",
-      "sha": "5d8dfd77222f1a032ba8329d147677d1b2e6c2d1",
-      "version": "0.1.3",
-      "pin": "src/video_agent/tools/slide_sync/contract_0.1.3.json"
+      "tag": "v0.1.4",
+      "sha": "e3045c5c158f2fbb38db61b48ef28f0cdd574620",
+      "version": "0.1.4",
+      "pin": "src/video_agent/tools/slide_sync/contract_0.1.4.json"
     },
     "sound-design": {
       "repo": "kajisho5/sound-design-skill",
-      "tag": "v0.3.6",
-      "sha": "438a490bef0e79e93338a3c6bf12300d6724eedd",
-      "version": "0.3.6",
-      "pin": "src/video_agent/tools/sound_design/contract_0.3.6.json"
+      "tag": "v0.3.8",
+      "sha": "67a5c18f490244279e2da8d26e7a9d1e86d6d3ad",
+      "version": "0.3.8",
+      "pin": "src/video_agent/tools/sound_design/contract_0.3.8.json"
     },
     "subtitle": {
       "repo": "kajisho5/subtitle-skill",
@@ -151,17 +151,17 @@
     },
     "video-editing": {
       "repo": "kajisho5/video-editing-skill",
-      "tag": "v0.10.1",
-      "sha": "38301b2a902c049bbe9621603ee65b9feec598a0",
-      "version": "0.10.1",
-      "pin": "src/video_agent/tools/video_editing/contract_0.10.1.json"
+      "tag": "v0.10.2",
+      "sha": "60c6cd1a46ea93a563006902d36ff9caf34a2440",
+      "version": "0.10.2",
+      "pin": "src/video_agent/tools/video_editing/contract_0.10.2.json"
     },
     "voice-enhance": {
       "repo": "kajisho5/voice-enhance-skill",
-      "tag": "v1.1.0",
-      "sha": "81846e288be7366e1b301d9426da51378fc85a74",
-      "version": "1.1.0",
-      "pin": "src/video_agent/tools/voice_enhance/contract_1.1.0.json"
+      "tag": "v1.1.1",
+      "sha": "42a95bb70889edaa43fc6cf78c40c0d40d336dc0",
+      "version": "1.1.1",
+      "pin": "src/video_agent/tools/voice_enhance/contract_1.1.1.json"
     }
   }
 }
