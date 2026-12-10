@@ -404,8 +404,8 @@ def _graphics_layers_items(art: str, path: str, composite: Optional[str], elemen
             bad.append(f"{x.get('id')}: missing or changed")
         elif x.get("verified") is not True:
             bad.append(f"{x.get('id')}: alpha not verified")
-        elif isinstance(x.get("duration"), (int, float)) and isinstance(prog.get("duration"), (int, float)) and abs(float(x["duration"]) - float(prog["duration"])) > 0.05:
-            bad.append(f"{x.get('id')}: {x['duration']} s, the programme {prog['duration']} s")
+        elif (short := _graphics_layer_length(x, prog)):
+            bad.append(f"{x.get('id')}: {short}")
     ids = sorted(str(x.get("id")) for x in rows)
     want = sorted(elements) if elements else ids
     ok = doc.get("schema") == GRAPHICS_LAYERS_SCHEMA and bool(rows) and not bad and ids == want
@@ -417,6 +417,25 @@ def _graphics_layers_items(art: str, path: str, composite: Optional[str], elemen
         items.append(QAItem("delivery", "nle_layers_composite", "PASS" if same else "FAIL", str(prog.get("file")), os.path.basename(composite), artifact=art,
                             fix_hint="" if same else "the manifest names another programme than the planned render"))
     return items
+
+
+def _graphics_layer_length(layer: Dict[str, Any], prog: Dict[str, Any]) -> str:
+    """ADR-185: one element layer's length against the programme's picture, or "" when it matches. motion-graphics-skill 1.1.0 (its ADR-36) gives a layer the
+    programme's *video stream* length, and states it: `programme.frames` / `video_duration` and each layer's `frames`. `programme.duration` is the whole file's
+    length, which an audio stream longer than the picture makes longer, so a layer is compared with the picture when the manifest states it: the frame counts
+    when both are stated, else the layer's length with `video_duration`; an older manifest (no such field) is compared with `duration` as before."""
+    num = lambda v: float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None   # noqa: E731
+    count = lambda v: int(v) if isinstance(v, int) and not isinstance(v, bool) else None   # noqa: E731
+    if count(layer.get("frames")) is not None and count(prog.get("frames")) is not None:
+        return "" if layer["frames"] == prog["frames"] else f"{layer['frames']} frames, the programme's picture {prog['frames']} frames"
+    got = num(layer.get("duration"))
+    video = num(prog.get("video_duration"))
+    if got is not None and video is not None:
+        return "" if abs(got - video) <= 0.05 else f"{layer['duration']} s, the programme's picture {prog['video_duration']} s"
+    whole = num(prog.get("duration"))
+    if got is not None and whole is not None and abs(got - whole) > 0.05:
+        return f"{layer['duration']} s, the programme {prog['duration']} s"
+    return ""
 
 
 def _graphics_layers_frames(art: str, path: str, composite: Optional[str], tools: Dict[str, str], measure: Any) -> List[QAItem]:
