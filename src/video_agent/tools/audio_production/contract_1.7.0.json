@@ -4,7 +4,7 @@
   "id": "audio-production",
   "name": "audio-production-skill",
   "package": "audio-production-skill",
-  "version": "1.6.1",
+  "version": "1.7.0",
   "kind": "execution",
   "role": "audio production (processing); not measurement, not decision",
   "description": "Deterministic audio production execution: gain, sample-accurate trim / cut, silence removal (explicit ranges), filler removal (caller-supplied word timings), fades, EBU R128 loudness normalisation, several delivery loudness versions in one run, stems (dialogue / music / effects files that sum to the mix), mix (with sidechain ducking), concat, mono/stereo/downmix, FFT noise reduction, typed dynamics (gate / compressor / limiter), speech clean-up presets, format conversion and audio extraction from video containers; typed operation graph in, validated artifacts with provenance out. Not an AI agent.",
@@ -24,7 +24,7 @@
     {
       "tool_id": "audio-production/run",
       "skill_id": "audio-production",
-      "version": "1.6.1",
+      "version": "1.7.0",
       "role": "execution",
       "description": "Execute a typed AudioProject (operation graph) and write validated audio artifacts with provenance",
       "inputs": [
@@ -46,6 +46,7 @@
         "FILLER_REMOVE",
         "GAIN",
         "LOUDNESS_SET",
+        "MATCH_REFERENCE",
         "MIX",
         "MIX_AT",
         "MIX_TRACKS",
@@ -136,6 +137,12 @@
       "lifecycle": "EXPERIMENTAL",
       "tool_id": "audio-production/run",
       "operation": "LOUDNESS_SET"
+    },
+    {
+      "id": "audio.match_reference",
+      "lifecycle": "EXPERIMENTAL",
+      "tool_id": "audio-production/run",
+      "operation": "MATCH_REFERENCE"
     },
     {
       "id": "audio.mix",
@@ -1491,6 +1498,73 @@
       ],
       "keeps_timeline": false,
       "deterministic": "content_equivalent"
+    },
+    {
+      "type": "MATCH_REFERENCE",
+      "description": "Master input 0 (the target) to input 1 (a reference track the caller supplies): both are measured the same way (integrated loudness, loudness range, true peak, the average level per fixed band, stereo width; ffmpeg-skill/loudness --measure-only --bands --stereo-width), then a smooth EQ curve limited to max_band_gain_db per band (ffmpeg-skill/audio --eq-file), a gain to the reference's loudness or to a stated target and, only when that gain would pass the limit, a true-peak limiter (ffmpeg-skill/audio --gain --limit --limit-mode true-peak); the output is measured again. The output is input 0's timeline; the reference only lends its numbers. A clipped reference (true peak at or above 0 dBTP) is reported and its peak is never copied: the output stays at or under true_peak_db",
+      "inputs": {
+        "min": 2,
+        "max": 2
+      },
+      "parameters": {
+        "grid": {
+          "type": "string",
+          "required": true,
+          "enum": [
+            "octave",
+            "third_octave"
+          ],
+          "description": "the fixed bands both files are measured in and the curve is built on (no default)"
+        },
+        "max_band_gain_db": {
+          "type": "number",
+          "required": true,
+          "min": 0.0,
+          "max": 24.0,
+          "description": "no band of the EQ curve is boosted or cut by more than this, dB (clamped, reported per band; no default)"
+        },
+        "loudness_target": {
+          "type": "string",
+          "required": true,
+          "enum": [
+            "reference",
+            "stated"
+          ],
+          "description": "reference: the output's integrated loudness is the reference's; stated: it is target_lufs (a delivery target). No default"
+        },
+        "target_lufs": {
+          "type": "number",
+          "required": false,
+          "min": -70.0,
+          "max": -5.0,
+          "description": "integrated loudness of the output in LUFS; with loudness_target stated only"
+        },
+        "true_peak_db": {
+          "type": "number",
+          "required": true,
+          "min": -20.0,
+          "max": 0.0,
+          "description": "the output's true peak never exceeds this, dBTP (measured, no slack); a limiter runs only when the gain would pass it. No default"
+        },
+        "tolerance_lufs": {
+          "type": "number",
+          "required": true,
+          "min": 0.0,
+          "max": 10.0,
+          "description": "the output's measured integrated loudness must be within this of the level target (LU), else VALIDATION_ERROR"
+        }
+      },
+      "tool": "ffmpeg-skill/audio",
+      "required_capabilities": [
+        "ffmpeg-skill",
+        "ffmpeg",
+        "ffprobe",
+        "encoder:pcm_s16le",
+        "filter:equalizer",
+        "filter:alimiter"
+      ],
+      "keeps_timeline": true,
+      "deterministic": "content_equivalent"
     }
   ],
   "filler_lexicons": {
@@ -1783,13 +1857,17 @@
         "replace",
         "track",
         "track_name",
-        "track_lang"
+        "track_lang",
+        "eq_file",
+        "limit_mode"
       ],
       "cut": [
         "declick_ms"
       ],
       "loudness": [
-        "measure_only"
+        "measure_only",
+        "bands",
+        "stereo_width"
       ]
     }
   },
@@ -1945,6 +2023,25 @@
     ],
     "response_key": "language_tracks",
     "per_output": "outputs[].tracks: language_id, language, title, index, duration as ffmpeg-skill reported writing them"
+  },
+  "match_reference": {
+    "operation": "MATCH_REFERENCE",
+    "inputs": "input 0 the target (its timeline is the output's), input 1 the reference (measured only)",
+    "measurement": "both files and the output: ffmpeg-skill/loudness --measure-only --bands <grid> --stereo-width (integrated loudness, loudness range, true peak, unweighted band levels over gated blocks, L/R correlation and side-to-mid)",
+    "curve": "per band: reference - target, the mean over the matched bands removed (the level is set afterwards); third_octave smoothed with neighbour weights 1, 2, 1; each band clamped to +-max_band_gain_db; applied as an ffmpeg-skill/audio --eq-file curve",
+    "band_not_matched": "gain 0 when either file has no level for the band, when it is more than 60 dB below that file's loudest band, or when its centre is above 0.45 x the target's sample rate",
+    "level": "gain = level target - the equalised target's integrated loudness (ffmpeg-skill/audio --gain); a true-peak limiter (--limit --limit-mode true-peak, ceiling true_peak_db - 0.1) only when that gain would bring the true peak within that margin of the limit; every result is measured: over the limit, the run is made again with the limiter's ceiling lowered by the overshoot and the margin; with the limiter, one corrected gain when the level is still off by more than tolerance_lufs; at most 4 runs",
+    "verification": "the output within tolerance_lufs of the level target and at or under true_peak_db (no slack), and every delivered output at or under true_peak_db, else VALIDATION_ERROR",
+    "clipped_reference": "true peak at or above 0 dBTP: reported (reference.clipped, a warning); its peak is never copied",
+    "report": "measurements.match_reference: reference, target_before, target_after (loudness numbers, stereo width), bands[] (reference / before / after level, gain, asked, limited, matched), eq, level",
+    "ffmpeg_skill_flags": [
+      "loudness.measure_only",
+      "loudness.bands",
+      "loudness.stereo_width",
+      "audio.eq_file",
+      "audio.limit_mode"
+    ],
+    "without_flags": "refused at planning: TOOL_ERROR, reason ffmpeg_skill_flag_missing, details.missing_flags"
   },
   "cleanup": {
     "cli_flag": "--cleanup",
