@@ -7,7 +7,11 @@ request via FAKE_MG_MODE:
   ok | reused | tool_error | tool_error_final | output_missing | validation_error | cancelled | skill_timeout | timeout (hangs ~30 s) |
   hang | malformed | empty | two_docs | text | nonzero_ok | wrong_schema | wrong_skill | wrong_version | bad_contract | contract_fail |
   contract_drift | hash_mismatch | unknown_code | internal_error | doctor_fail | doctor_degraded | no_provenance |
-  duplicate_ids (DEPENDENCY_ERROR) | timeline_mismatch (the timeline omits an element) | unknown_font (MISSING_INPUT)
+  duplicate_ids (DEPENDENCY_ERROR) | timeline_mismatch (the timeline omits an element) | unknown_font (MISSING_INPUT) |
+  audio_outlasts_picture (the layer manifest as 1.1.0 writes it, ADR-185: `programme.duration` 0.2 s longer than the picture, with
+  `programme {frames, r_frame_rate, video_duration}`, each layer's `frames` / `r_frame_rate` and `frame_alignment`) |
+  audio_outlasts_picture_1_0 (the same programme lengths in a 1.0.0-shaped manifest, without those fields) |
+  audio_outlasts_picture_frame_short (as audio_outlasts_picture, one layer a frame short of the programme's picture)
 
 FAKE_MG_CALLS: a file every invocation (subcommand + argv) is appended to (security tests read it). Never runs ffmpeg or
 ffmpeg-skill, never imports motion_graphics. Test double only."""
@@ -416,10 +420,21 @@ def main() -> int:
                            "alpha_codec": codec, "alpha_mode": mode, "verified": True, "alpha": {"step": "alpha", "ok": True}, "seconds": 0.01, "tool_commands_observed": []})
         man = os.path.join(le_dir, "manifest.json")
         # the real manifest's shape (motion-graphics-skill layerexport.manifest_document): file names only, the programme it rebuilds (ADR-183 reads it back)
+        prog_doc = {"file": os.path.basename(out_path), "sha256": digest, "width": width, "height": height, "duration": dur, "fps": "30"}
+        rows = [{k: x[k] for k in ("id", "type", "start", "end", "box", "box_precision", "file", "sha256", "size", "duration", "alpha_codec", "alpha_mode", "verified")}
+                for x in layers]
+        extra = {}
+        if MODE.startswith("audio_outlasts_picture"):   # ADR-185: an audio stream 0.2 s longer than the picture; the layers have the picture's length
+            prog_doc["duration"] = round(dur + 0.2, 6)
+            if MODE != "audio_outlasts_picture_1_0":   # motion-graphics-skill 1.1.0 (its ADR-36): the picture's frame count and rate, stated
+                frames = int(round(dur * 30))
+                prog_doc.update(frames=frames, r_frame_rate="30/1", video_duration=dur)
+                for i, r in enumerate(rows):
+                    r.update(frames=frames - (1 if MODE == "audio_outlasts_picture_frame_short" and i == 0 else 0), r_frame_rate="30/1")
+                same = all(r["frames"] == frames for r in rows)
+                extra["frame_alignment"] = {"frames": same, "rate": True, "aligned": same}
         Path(man).write_text(json.dumps({"schema": "motion-graphics/layers@1", "skill": "motion-graphics", "alpha_codec": codec, "alpha_mode": mode,
-                                         "programme": {"file": os.path.basename(out_path), "sha256": digest, "width": width, "height": height, "duration": dur, "fps": "30"},
-                                         "layers": [{k: x[k] for k in ("id", "type", "start", "end", "box", "box_precision", "file", "sha256", "size", "duration", "alpha_codec", "alpha_mode", "verified")}
-                                                    for x in layers], "verified": True}), encoding="utf-8")
+                                         "programme": prog_doc, "layers": rows, **extra, "verified": True}), encoding="utf-8")
         doc["layer_export"] = {"directory": le_dir, "manifest": {"path": man, "sha256": sha(man)}, "alpha_codec": codec, "alpha_mode": mode,
                                "canvas": {"tool": "ffmpeg-skill/background", "operation_id": "c" * 64, "status": "rendered", "output_hash": "d" * 64, "parameters": {}, "seconds": 0.01},
                                "layers": layers, "verified": True}
