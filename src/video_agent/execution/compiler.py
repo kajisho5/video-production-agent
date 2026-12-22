@@ -39,6 +39,7 @@ from ..tools.dubbing.adapter import TOOL_DUB
 from ..tools.voice_enhance.adapter import stem_name as voice_stem_name
 from ..models import Operation, stable_hash
 from ..project.ir import ProjectIR
+from ..tools.skill_process import sha256_file
 
 
 def _stat(path: str) -> Dict[str, Any]:
@@ -445,6 +446,15 @@ def _step_tools(d: Dict[str, Any]) -> Dict[Tuple[str, str], str]:
     return out
 
 
+def _content_key(path: str) -> str:
+    """ADR-187: a small user file's sha256 as its input key, so a resume after an edit does not reuse the old output. A file that cannot be read has
+    no key: the export preflight (ADR-126) and the tool report it."""
+    try:
+        return sha256_file(path)
+    except OSError:
+        return ""
+
+
 def compile_ir(ir: ProjectIR, job_dir: str, tool_versions: Optional[Dict[str, str]] = None) -> Tuple[List[Operation], Dict[str, str]]:
     """Returns (operations, paths) where paths maps artifact ids to filesystem paths. `tool_versions` maps an adapter
     name (the tool id prefix) to its version; it defaults to the IR's recorded source.tool_versions."""
@@ -700,7 +710,7 @@ def compile_ir(ir: ProjectIR, job_dir: str, tool_versions: Optional[Dict[str, st
                         continue
                     if k in ("font", "request"):   # the user's files, by path like a LUT
                         ref = f"{subject}_html_layer_{k}"
-                        paths[ref], keys[ref] = op[k], ""
+                        paths[ref], keys[ref] = op[k], _content_key(op[k])
                         args[k] = ref
                         ins.append(ref)
                     else:

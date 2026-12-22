@@ -269,6 +269,25 @@ class RenderTests(_Base):
         [prov] = glob.glob(str(Path(svc.workspace) / "jobs" / "*" / "provenance.json"))
         self.assertNotIn("transcription_options", json.loads(Path(prov).read_text(encoding="utf-8")))
 
+    def test_a_skill_without_dictionary_segmentation_is_not_compared_word_by_word(self):
+        # ADR-187: the Skill was replaced by one before 0.9.0 between the plan and the render: its engine words are not the plan's dictionary words
+        for unit, status, compared in (("word", "NOT_COMPARED", False), ("char", None, True)):
+            with self.subTest(unit=unit):
+                self.tearDown(); self.setUp()
+                svc, ir = self.plan({"transcribe.word_segmentation": "dictionary", "verify.transcript": True, "verify.transcript.unit": unit})
+                p = str(Path(self.tmp) / "p.json"); save_ir(ir, p)
+                before = len(self.runs())
+                os.environ["FAKE_TS_CONTRACT"] = "0.8"
+                svc = pipeline_service(self.tmp)
+                out = svc.render(load_ir(p), p, approve=["all"])
+                tv = out["qa"]["transcript_verification"]
+                self.assertEqual(len(self.runs()) > before, compared)
+                if status:
+                    self.assertEqual((tv["status"], {d["status"] for d in tv["deliverables"]}, sum(tv["counts"].values())), (status, {status}, 0))
+                    self.assertTrue(any("does not take word_segmentation" in w for w in tv["warnings"]), tv["warnings"])
+                else:
+                    self.assertNotEqual(tv["status"], "NOT_COMPARED")
+
 
 if __name__ == "__main__":
     unittest.main()
