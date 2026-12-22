@@ -2659,7 +2659,10 @@ class VideoEditingFeaturesRealTests(unittest.TestCase):
         dur_t, size_t = self._probe(res["video-editing/trim"]["output"])
         dur_p, size_p = self._probe(res["video-editing/punch_in"]["output"])
         self.assertEqual(size_p, size_t, "PUNCH_IN keeps the input frame")
-        self.assertAlmostEqual(dur_p, dur_t, delta=0.1)
+        # ffmpeg-skill 3.6.3 to the end of 3.x: a join of H.264 + AAC MP4 parts on FFmpeg 8 is 3 frames (0.100 s at 30 fps) short
+        # (ffmpeg-skill #479, fixed in 4.x). v3.15.1 is a frozen release, so its leg is held to exactly that shortfall, no more.
+        frozen_3x = locate_ffmpeg_skill().version.split(".", 1)[0] == "3"
+        self.assertAlmostEqual(dur_p, dur_t, delta=0.1 + (0.5 / 30 if frozen_3x else 0))
 
     def test_propose_then_condense_the_approved_spans(self):
         ws = str(Path(self.tmp) / "propose")
