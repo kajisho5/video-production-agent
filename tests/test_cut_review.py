@@ -391,6 +391,69 @@ class ReviewPipelineTests(unittest.TestCase):
         self.assertEqual(req.context["edit_view"]["view"]["schema"], "video-agent/edit-view@1")
         self.assertEqual(head["qc"], {"level": None, "cut": None}, "no seam at the edge of a file: qc was not asked")
 
+    def _claude(self, env):
+        """The Claude provider with a client that answers ok for every boundary it was sent, on a real review."""
+        from types import SimpleNamespace as NS
+        from video_agent.providers.claude import AnthropicProvider
+        calls = []
+
+        def create(**kw):
+            calls.append(kw)
+            content = kw["messages"][0]["content"]
+            body = json.loads(content if isinstance(content, str) else content[0]["text"])
+            recs = [{"intent": "cut_review", "asset_id": "", "statement": "clean", "confidence": 0.8, "evidence": [b["id"]],
+                     "params": {"boundary": b["id"], "verdict": "ok", "fault": None, "reason": "clean"}} for b in body["inputs"].get("boundaries") or []]
+            text = json.dumps({"recommendations": recs, "confidence": 0.8, "evidence": [], "reasoning": ""})
+            return NS(content=[NS(type="text", text=text)], stop_reason="end_turn", stop_details=None, model="m", usage=None)
+        sc = Scenario("4.8-9.0", AnthropicProvider(client=NS(beta=NS(messages=NS(create=create))), env=env))
+        out = sc.review()
+        self.assertEqual(out["status"], "CLEAN", out)
+        return sc, out, calls[-1]
+
+    def test_claude_reviews_with_its_own_rules_and_no_picture_leaves_by_default(self):
+        """ADR-186: the review has its own system prompt and answer shape; frames stay on this machine unless the user opts in."""
+        from video_agent.providers.claude import REVIEW_SYSTEM_PROMPT
+        sc, out, kw = self._claude({})
+        self.assertEqual(kw["system"][0]["text"], REVIEW_SYSTEM_PROMPT)
+        self.assertIsInstance(kw["messages"][0]["content"], str, "text only: no image block")
+        self.assertNotIn(sc.tmp, kw["messages"][0]["content"])
+        params = kw["output_config"]["format"]["schema"]["properties"]["recommendations"]["items"]["properties"]["params"]["properties"]
+        self.assertEqual(params["verdict"]["enum"], ["ok", "reject"])
+        self.assertEqual(sorted(params["boundary"]["enum"]), sorted(b["id"] for b in sc.ir().doc["execution"]["self_review"]["looks"][0]["boundaries"]))
+        self.assertEqual(sc.ir().doc["execution"]["self_review"]["looks"][0]["ai"]["images_sent"], 0)
+        self.assertIn("not shown the pictures", out["lines"][0])
+
+    def test_claude_gets_the_frames_when_the_user_opts_in(self):
+        import base64
+        sc, out, kw = self._claude({"VIDEO_AGENT_AI_IMAGES": "1"})
+        look = sc.ir().doc["execution"]["self_review"]["looks"][0]
+        frames = [(b["id"], f) for b in look["boundaries"] for f in b["frames"]]
+        blocks = kw["messages"][0]["content"]
+        images = [b for b in blocks if b["type"] == "image"]
+        self.assertEqual((len(images), look["ai"]["images_sent"]), (len(frames), len(frames)))
+        self.assertTrue(frames)
+        self.assertEqual(base64.b64decode(images[0]["source"]["data"]), (Path(sc.svc.workspace) / frames[0][1]["file"]).read_bytes())
+        self.assertIn(f"boundary {frames[0][0]}, {frames[0][1]['side']} the cut", blocks[1]["text"])
+        self.assertNotIn(sc.tmp, json.dumps([b for b in blocks if b["type"] == "text"]), "labels carry no path")
+        self.assertIn("sent to the model", out["lines"][0])
+
+    def test_a_frame_that_cannot_be_sent_is_named(self):
+        from video_agent.providers import claude
+        tmp = Path(tempfile.mkdtemp())
+        (tmp / "a.png").write_bytes(b"x" * 10)
+        (tmp / "b.webp").write_bytes(b"x")
+        blocks, sent = claude.image_blocks([{"label": n, "path": str(tmp / n)} for n in ("a.png", "b.webp", "gone.png")])
+        self.assertEqual(sent, 1)
+        self.assertEqual([b["type"] for b in blocks], ["text", "image", "text", "text"])
+        self.assertIn("not a PNG or JPEG", blocks[2]["text"])
+        self.assertIn("could not be read", blocks[3]["text"])
+        limit, claude.MAX_IMAGE_BYTES_TOTAL = claude.MAX_IMAGE_BYTES_TOTAL, 15
+        try:
+            blocks, sent = claude.image_blocks([{"label": "1", "path": str(tmp / "a.png")}, {"label": "2", "path": str(tmp / "a.png")}])
+        finally:
+            claude.MAX_IMAGE_BYTES_TOTAL = limit
+        self.assertEqual((sent, blocks[-1]["text"]), (1, "2: not attached (over the request's image limit)"))
+
     def test_without_a_provider_the_facts_are_recorded_and_nothing_is_judged(self):
         from video_agent.providers import NullProvider
         sc = Scenario("2.45-9.0", NullProvider())

@@ -424,7 +424,8 @@ def summarise(rounds: Sequence[Dict[str, Any]], status: str) -> List[str]:
         judged = [b for b in r["boundaries"] if b.get("verdict")]
         rej = [b for b in judged if b["verdict"] == "reject"]
         lines.append(f"look {r['look']} (plan v{r['plan_version']}): {len(r['boundaries'])} boundaries, {len(judged)} judged, {len(rej)} rejected"
-                     + (f", {len([b for b in r['boundaries'] if not b.get('verdict')])} not judged" if len(judged) != len(r["boundaries"]) else ""))
+                     + (f", {len([b for b in r['boundaries'] if not b.get('verdict')])} not judged" if len(judged) != len(r["boundaries"]) else "")
+                     + ("; the model was not shown the pictures" if (r.get("ai") or {}).get("images_sent") == 0 else f"; {r['ai']['images_sent']} picture(s) sent to the model" if (r.get("ai") or {}).get("images_sent") else ""))
         for b in rej:
             lines.append(f"  {b['id']} @ {b['delivered_s']}s {b.get('fault')}: {b.get('reason') or '-'}" + (f" -> moved: {b['fix']}" if b.get("fix") else f" -> stays: {b.get('stays')}" if b.get("stays") else ""))
     lines.append(f"status: {status}")
