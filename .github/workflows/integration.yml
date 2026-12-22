@@ -20,8 +20,8 @@ jobs:
     #
     # Each engine leg is split across INTEGRATION_SHARDS runners, because one runner took about an hour for the suite. Nothing is
     # listed by hand: tests/integration_shards.py puts every test class of tests/test_integration.py in exactly one shard (whole
-    # classes, balanced by measured duration) and refuses to run unless every test id is in exactly one shard. Shard 1 is the
-    # lightest and also runs the small real-Skill suites at the end of this job. To change the number of shards, change
+    # classes, balanced by measured duration) and refuses to run unless every test id is in exactly one shard. Shard 1 also runs
+    # the small real-Skill suites at the end of this job, so it gets fewer classes (SHARD_1_EXTRA_SECONDS). To change the number of shards, change
     # `shard` and INTEGRATION_SHARDS together: the "shard matrix" step fails when they disagree.
     #
     # In the canary (siblings: main) every test step continues on error and its output is kept; the canary's report job compares the
