@@ -149,6 +149,12 @@ class VersionGateTests(unittest.TestCase):
             self.assertEqual(cg.contract_breaking_drift(live), [], v)
         for v in ("0.7.0", "1.3.0", "2.0.0", "10.0.0"):
             self.assertTrue(cg.check_contract(with_version(cg.pinned_contract(), v)), v)
+        # the real 0.6.0 is in the range but words hdr_sdr.tone_mapping_selection the old way (never picked by the Skill): fatal drift (ADR-106 addendum 1)
+        old = with_version(cg.pinned_contract(), "0.6.0")
+        old["hdr_sdr"] = dict(old["hdr_sdr"], tone_mapping_selection="always an explicit typed parameter (tonemap curve, peak, desat) from the caller; "
+                                                                      "this skill never picks one automatically")
+        self.assertEqual(cg.check_contract(old), [])
+        self.assertEqual([d.split(":")[0] for d in cg.contract_breaking_drift(old)], ["hdr_sdr"])
 
     def test_audio_production_versions(self):
         # ADR-107: 1.0.0 was an unintended version number for the 0.4 line (the 0.4.10 contract, version only), so the gate takes 1.0.x and 0.4.x of the

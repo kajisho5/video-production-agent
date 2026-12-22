@@ -45,7 +45,7 @@ from .agent import transcribe_options as transcribe_task
 from . import preferences as prefs_task
 from . import entities as entities_task
 from .agent.remotion import check_remotion_keys
-from .agent.html_layer import PREFIX as HTML_LAYER_PREFIX, SUBJECT as HTML_LAYER_SUBJECT, check_html_layer_keys
+from .agent.html_layer import PREFIX as HTML_LAYER_PREFIX, SUBJECT as HTML_LAYER_SUBJECT, check_html_layer_keys, layer_id as html_layer_id
 from .agent.documents import SKILL as DOCUMENT_SKILL, check_document_keys
 from .agent.requirements import requirement_map
 from .artifacts import ArtifactError, ArtifactStore, artifact_id, delivery_name
@@ -1582,7 +1582,12 @@ class Service:
                     dropped.append({"subject": dcs.subject, "asset_id": dcs.params.get("asset_id"), "decision": dcs.decision})
                 else:
                     keep.append(dcs)
-            decisions = keep
+            # ADR-187: the hyperframes-skill clip and the element that places it are one ask on a subject: rejecting either drops the other
+            pair = {x["asset_id"] for x in dropped if x["subject"] in (HTML_LAYER_SUBJECT, "graphics.rendered_layer")}
+            orphans = [x for x in keep if x.params.get("asset_id") in pair and (x.subject == HTML_LAYER_SUBJECT or (
+                x.subject == "graphics.rendered_layer" and (x.params.get("parameters") or {}).get("layer") == html_layer_id(x.params["asset_id"])))]
+            dropped += [{"subject": x.subject, "asset_id": x.params["asset_id"], "decision": x.decision} for x in orphans]
+            decisions = [x for x in keep if x not in orphans]
             # ADR-139: in a paper edit a rejected pick cuts its line: the assembly in script order goes on without it
             cut = {x["asset_id"] for x in dropped if x["subject"] == "takes.pick"}
             for dcs in decisions:
@@ -2625,6 +2630,7 @@ class Service:
             res["measurements"].append({"skill": verify_task.SKILL, "tool": None, "ok": False, "reason": "no tool selected"})
             return res
         obs = (doc.get("analysis") or {}).get("observations") or []
+        skill = adapter.adapter_for(tool) if hasattr(adapter, "adapter_for") else None
         failed = 0
         for subject in delivery_subjects(doc):
             src_tr = next((o for o in obs if o.get("kind") == "transcript" and o.get("asset_id") in subject["sources"]), None)
@@ -2636,9 +2642,21 @@ class Service:
                     params[k] = v
             if src_params.get("word_segmentation") == transcribe_task.DICTIONARY and params.get("language") == transcribe_task.DICTIONARY_LANGUAGE:
                 params["word_segmentation"] = transcribe_task.DICTIONARY   # ADR-113: the delivered words segmented as the planned words were
+            unsegmented = None   # ADR-187: a Skill without dictionary segmentation would return other words than the planned ones (unit char does not depend on it)
+            if "word_segmentation" in params and cfg.get("unit", "word") == "word" and isinstance(skill, TranscriptionAdapter):
+                try:
+                    transcribe_task.check_contract_declares({"word_segmentation": params["word_segmentation"]}, skill.contract, tool)
+                except ValueError as e:
+                    unsegmented = str(e)
             for t in doc["delivery"]["targets"]:
                 logical = f"{subject['id']}_delivery_{t['id']}"
                 if logical not in paths:
+                    continue
+                if unsegmented:
+                    why = f"the plan's words are dictionary words and the delivered file's cannot be: {unsegmented}"
+                    res["warnings"].append(f"{logical}: not compared: {why}")
+                    res["measurements"].append({"skill": verify_task.SKILL, "tool": tool, "subject": subject["id"], "artifact": logical, "ok": False, "reason": why})
+                    res["deliverables"].append({**verify_task.not_compared(subject, cfg, why), "artifact": logical})
                     continue
                 budget = {"timeout": round(max(600.0, 3.0 * float(subject.get("duration") or 0.0)), 1)}   # long files: three times real time, at least 10 minutes
                 r = adapter.measure(tool, {"input": paths[logical], "asset_id": logical[:120], "parameters": params, "budget": budget})
@@ -3429,7 +3447,7 @@ def _check_edit_requirements(user_requirements: Dict[str, Any], base: Optional[D
     check_slide_keys(user_requirements)   # ADR-091: slides.* keys known, in range, the deck an existing file of a type slide-sync imports
     check_document_keys(user_requirements)   # ADR-095: document.verify an existing non-caption file, the preset one of artifacts-skill's names
     check_remotion_keys(user_requirements)   # ADR-093: remotion.* keys known, a composition that keeps the clock, the user's project and files exist
-    check_html_layer_keys(user_requirements)   # ADR-114: hyperframes.* only with motion.layer=hyperframes, a template + values or a scene request, segments that add up
+    check_html_layer_keys(user_requirements, base)   # ADR-114: hyperframes.* only with motion.layer=hyperframes, a template + values or a scene request, segments that add up
     mic_task.check_keys(user_requirements)   # ADR-134: the clip's microphones (files exist, channels, roles, languages), the automix / language-track keys with their switch
     check_bgm_keys(user_requirements)   # ADR-092: bgm.* keys known, one mode, a library folder that is a sound-design library, with audio.production + audio.mix
     verify_task.parse_verify_requirements(user_requirements)   # ADR-110: verify.* keys known, a switch, in range

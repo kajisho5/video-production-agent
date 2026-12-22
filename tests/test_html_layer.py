@@ -340,6 +340,56 @@ class PlanTests(_Base):
         errs = self.svc.validate(ir).errors
         self.assertTrue(any("no graphics.render places its output" in e for e in errs), errs)
 
+    def revised(self, reqs, reject=None, **kw):
+        ir = self.plan(reqs)
+        p = str(Path(self.tmp) / "p.json"); save_ir(ir, p)
+        if reject:
+            self.svc.reject(ir, p, [next(x["id"] for x in ir.doc["decisions"] if x["subject"] == reject)], "not wanted")
+        out = self.svc.revise(load_ir(p), p, **kw)
+        return out, load_ir(p)
+
+    def test_rejecting_the_clip_or_its_placement_drops_the_other(self):
+        # ADR-187: the clip and the element that places it are one ask; either alone was a plan the validator refuses
+        for subject, other in (("graphics.html_layer", "graphics.rendered_layer"), ("graphics.rendered_layer", "graphics.html_layer")):
+            with self.subTest(rejected=subject):
+                out, ir = self.revised(layer_reqs(**{"motion.title": "Hello"}), reject=subject, feedback="without the lower third")
+                self.assertEqual(self.svc.validate(ir).errors, [])
+                [render] = ir.doc["graphics"]["operations"]
+                self.assertEqual((render["type"], [e["type"] for e in render["elements"]]), ("graphics.render", ["title"]))
+                self.assertNotIn("html_scene_layer", [s["skill"] for s in ir.doc["plan"]["steps"]])
+                self.assertEqual({x["subject"] for x in out["dropped_proposals"]}, {subject, other})
+
+    def test_rejecting_the_clip_keeps_a_layer_file_of_the_users_own(self):
+        clip = fake_media(self.tmp, "layer.mov")
+        _, ir = self.revised({"motion.layer": clip, "motion.title": "Hello"}, reject="graphics.title", feedback="no title")
+        self.assertEqual([e["type"] for op in ir.doc["graphics"]["operations"] for e in op["elements"]], ["rendered_layer"])
+
+    def test_a_revision_changes_one_hyperframes_key(self):
+        # ADR-187: checked with the keys the plan already has, not on its own
+        values = dict(VALUES, name="Grace Hopper")
+        out, ir = self.revised(layer_reqs(), user_requirements={"hyperframes.values": json.dumps(values)})
+        self.assertEqual(out["version"], 2)
+        layer = next(op for op in ir.doc["graphics"]["operations"] if op["type"] == "graphics.html_layer")
+        self.assertEqual((layer["template"], layer["values"], layer["segments"]), ("lower-third", values, {"in": 0.5, "loop": 3.0, "out": 0.5}))
+        with self.assertRaisesRegex(EditRequirementError, "duration is 4s"):
+            self.revised(layer_reqs(), user_requirements={"hyperframes.segments": "1,9,1"})
+        with self.assertRaisesRegex(EditRequirementError, "motion.layer is not set"):
+            self.revised({"motion.title": "Hello"}, user_requirements={"hyperframes.values": json.dumps(values)})
+
+    def test_an_edited_scene_request_is_rendered_again_on_resume(self):
+        # ADR-187: the request's content is in the step's key, so a resume does not reuse the clip of the old request
+        req = self.request_file(segments=False)
+        ir = self.plan({"motion.layer": "hyperframes", "hyperframes.request": req, "motion.layer.start": 2})
+        p = str(Path(self.tmp) / "p.json"); save_ir(ir, p)
+        out = self.svc.render(load_ir(p), p, approve=["all"])
+        self.assertEqual(out["status"], "COMPLETED", out)
+        self.svc.render(load_ir(p), p, resume=out["job"]["id"])
+        self.assertEqual(len(self.hf_calls("render")), 1, "unchanged: reused")
+        doc = json.loads(Path(req).read_text(encoding="utf-8"))
+        Path(req).write_text(json.dumps(dict(doc, background="#102030")), encoding="utf-8")
+        self.svc.render(load_ir(p), p, resume=out["job"]["id"])
+        self.assertEqual(len(self.hf_calls("render")), 2, "edited: rendered again")
+
     def test_scene_request_and_no_segments(self):
         req = self.request_file(segments=False)
         ir = self.plan({"motion.layer": "hyperframes", "hyperframes.request": req, "motion.layer.start": 2})

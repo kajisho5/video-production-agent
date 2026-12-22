@@ -233,6 +233,11 @@ class ColorGradingAdapterTests(unittest.TestCase):
             self.assertTrue(r.ok, r.data)
             self.assertEqual(r.data["operation"]["parameters"]["tonemap"], curve, name)
             self.assertEqual(r.data["operation"]["tonemap_selection"], {"tonemap": curve, "rule": why, "input_transfer": transfer}, name)
+        # a curve the request names wins over the HLG default
+        r = ad.run(Operation(tool="color-grading/run", args={"operation": "HDR_TO_SDR", "input": "a", "output": "a_sdr", "tonemap": "reinhard"}, inputs=["a"], outputs=["a_sdr"], id="op_sdr"),
+                   {"a": str(Path(src).with_name("hlg.mp4")), "a_sdr": str(Path(out).with_name("explicit.mp4"))}, timeout=30)
+        self.assertTrue(r.ok, r.data)
+        self.assertEqual(r.data["operation"]["tonemap_selection"], {"tonemap": "reinhard", "rule": "request", "input_transfer": "arib-std-b67"})
 
     def test_alpha_kept_by_lut_apply_and_primary_correction(self):
         """ADR-106: color-grading-skill 0.6.0 (its ADR-30) grades an alpha source with the alpha kept for the contract's keep_alpha operations

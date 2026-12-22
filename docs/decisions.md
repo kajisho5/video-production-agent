@@ -1796,6 +1796,20 @@
 - Unchanged: plans, compiled operations and the pins. The contract the agent sends to any Skill is unchanged.
 - Verification: `tests/test_html_layer.py` (`test_the_placing_render_must_hold_a_rendered_layer_element_for_the_layer`, fails without the validator change; `test_the_handoff_keeps_the_font_and_the_segments`; the handed-off step's segments and inject step), `tests/test_transcribe_options.py` (`MeasuredTests`, `FakeSkillOrderTests`).
 
+## ADR-187 Review follow-ups from issue #162, second part: a rejected `motion.layer` clip takes its placement with it, a revision may change one `hyperframes.*` key, the HTML layer's files are in its key, and dictionary words are not compared with a Skill that cannot make them (2026-12-22)
+
+- Background: ADR-122 fixed the clear findings of issue #162 and left the rest as questions. Each was reproduced against main; the ones below give a refused plan or a wrong result, and have one reading that agrees with the ADRs in force.
+- Decision:
+  - Rejection (ADR-114, `Service._reason`): `graphics.html_layer` (the clip) and the `graphics.rendered_layer` that places it are one ask on a subject. Rejecting either drops the other from the next version, reported in `dropped_proposals` like the rejected one. Before, `revise` wrote a plan the validator refuses: a placement whose layer nothing renders, or (with another graphics element) a clip nothing places. A `motion.layer` file of the user's own is not affected.
+  - Revision (`check_html_layer_keys`): the `hyperframes.*` keys of a revision are checked together with the values the plan already has, as `shorts.*` and `delivery.chapters.*` are. Before, a changed `hyperframes.values` alone was refused as "motion.layer is not set".
+  - Idempotency key (ADR-014, `compile_ir`): the HTML layer's `request` and `font` enter the step's key by sha256. Before, they had an empty key, so `render --resume` after an edit reused the clip of the old file. A file that cannot be read keeps the empty key; the export preflight (ADR-126) and the tool report it.
+  - Post-render transcript check (ADR-110 / ADR-113): when the plan's words are dictionary words, the unit is `word` and the installed transcription-skill does not declare `word_segmentation`, the deliverable is `NOT_COMPARED` with a warning, and is not re-transcribed. Before, the option was left out silently and the engine's words were reported as missing / unexpected. Unit `char` does not depend on the segmentation and is compared as before.
+- Consequences: the key of an HTML-layer step with a request or a font, and of the steps after it, changes once, so an existing job runs them once more.
+- Not done: the other user files given by path (LUT, overlay image / video, theme, stinger, ...) still have an empty key; whether all of them are hashed is open (large videos would be read in full at every compile). A capability BLOCK stays in the plan after the step that needs it is rejected, for every Skill.
+- Contract: no change to any contract, pin, IR schema or CLI. Test additions for issue #162's two test-only findings: `tests/test_version_gates.py` (color-grading 0.6.0's own `hdr_sdr` text is fatal drift), `tests/test_adapter_color_grading.py` (a named HDR_TO_SDR curve wins on HLG).
+- Verification: `tests/test_html_layer.py`, `tests/test_transcribe_options.py`; each new behaviour test fails without its change.
+- Version: not raised here.
+
 ## ADR-123 Editing by transcript: the user's selection, placed by the Skills, shown before it is cut, retimed after the render (Velisa ADR-032, 2026-11-20)
 
 **Decision.**

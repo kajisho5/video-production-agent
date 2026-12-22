@@ -24,7 +24,8 @@ status or an artifact stage and never edits anything: a person listens at the ti
   `min_confidence` (default 0.5) form `low_confidence` spans (consecutive ones merged). Items are capped at MAX_ITEMS per
   deliverable; the counts are always complete.
 - **Not run** (a warning and a provenance row, never a crash): no tool for `speech_transcription` here, the Skill failing or timing
-  out, a deliverable without audio, a source without a transcript with word timings (nothing planned to compare with).
+  out, a deliverable without audio, a source without a transcript with word timings (nothing planned to compare with), planned
+  dictionary words (ADR-113) with an installed Skill that does not segment into them (unit `word`).
 """
 from __future__ import annotations
 
@@ -301,6 +302,12 @@ def compare(planned: Sequence[Dict[str, Any]], heard: Sequence[Dict[str, Any]], 
     items.sort(key=lambda it: (it["output"]["start"], KINDS.index(it["kind"])))
     counts = {k: sum(1 for it in items if it["kind"] == k) for k in KINDS}
     return {"counts": counts, "items": items, "matched": matched, "planned_tokens": len(p), "heard_tokens": len(h)}
+
+
+def not_compared(subject: Dict[str, Any], cfg: Dict[str, Any], why: str) -> Dict[str, Any]:
+    """The report entry of a deliverable that was not re-transcribed because its words could not be compared."""
+    return {"subject": subject["id"], "rule": RULE_VERSION, "unit": cfg.get("unit", "word"), "min_confidence": cfg.get("min_confidence", MIN_CONFIDENCE_DEFAULT),
+            "notes": [why], "status": "NOT_COMPARED", "counts": {k: 0 for k in KINDS}, "items": []}
 
 
 def verify_deliverable(doc: Dict[str, Any], subject: Dict[str, Any], transcript: Dict[str, Any], cfg: Dict[str, Any]) -> Dict[str, Any]:

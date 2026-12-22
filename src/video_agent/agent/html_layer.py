@@ -192,8 +192,10 @@ def _value(v: Any) -> Any:
     return v.strip().lower() if isinstance(v, str) else v
 
 
-def check_html_layer_keys(user_requirements: Dict[str, Any]) -> None:
-    parse_html_layer_requirements(user_requirements)
+def check_html_layer_keys(user_requirements: Dict[str, Any], base: Optional[Dict[str, Any]] = None) -> None:
+    """`base` (a revision): the values the plan already has, so a changed hyperframes.* key goes with the layer the plan renders (ADR-187)."""
+    if any(k == LAYER_KEY or k.startswith(PREFIX) for k in user_requirements or {}):
+        parse_html_layer_requirements({**(base or {}), **user_requirements})
 
 
 def element_timing(p: Dict[str, Any]) -> Dict[str, Any]:
