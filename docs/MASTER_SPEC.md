@@ -1233,7 +1233,7 @@ schema, context), `AIResponse` (task_type, structured result, confidence, eviden
 rule-based fallback and explicit `--set` precedence — see `agent/brief.py`.)
 
 `agent/ai_reasoning.py` is the only consumer: it builds the request from observations / events (never media, never
-credentials), validates the response into `Inference`s with provenance `AI_GENERATED` (intent must be a registered,
+credentials; since ADR-186 the frames of a cut review go to the Claude provider only with `VIDEO_AGENT_AI_IMAGES=1`), validates the response into `Inference`s with provenance `AI_GENERATED` (intent must be a registered,
 implemented production skill; evidence must cite existing observation / event ids; tool / argv / command / risk /
 approval keys are stripped), budgets calls (`analysis.budget.max_ai_calls`, default 4, one attempt, no retry) and
 records every call in `provenance.ai_calls` (provider, model, task, request fingerprint, response hash, usage,

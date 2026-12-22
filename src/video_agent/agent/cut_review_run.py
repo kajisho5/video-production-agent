@@ -132,12 +132,15 @@ def qc_checks(router: Any, tools: Dict[str, str], path: str, bds: List[Dict[str,
     return out
 
 
-def build_request(look_no: int, boundaries_facts: List[Dict[str, Any]], skipped: List[Dict[str, Any]], view: Optional[Dict[str, Any]], level_limit: float) -> AIRequest:
-    """The brain's request: the facts of every boundary (and the frame files to read), the job's edit view, the rule and the answer's shape."""
+def build_request(look_no: int, boundaries_facts: List[Dict[str, Any]], skipped: List[Dict[str, Any]], view: Optional[Dict[str, Any]], level_limit: float,
+                  workspace: str = "") -> AIRequest:
+    """The brain's request: the facts of every boundary (and the frame files to read), the job's edit view, the rule and the answer's shape. `images` lists the
+    frames that were made, for a provider that may send them (ADR-186)."""
     ctx: Dict[str, Any] = {"cut_review": {"rule": cr.RULE_VERSION, "look": look_no, "faults": list(cr.FAULTS), "level_limit_db": level_limit, "instructions": cr.INSTRUCTIONS}}
     if view is not None:
         ctx.update(edit_view_task.ai_context(view))
-    return AIRequest(task_type="production_recommendation", inputs={"boundaries": boundaries_facts, "not_reviewed": skipped}, schema=cr.RESULT_SCHEMA, context=ctx)
+    images = [{"label": f"boundary {b['id']}, {f['side']} the cut ({f['at']}s)", "path": os.path.join(workspace, f["file"])} for b in boundaries_facts for f in b.get("frames") or [] if f.get("file")]
+    return AIRequest(task_type="production_recommendation", inputs={"boundaries": boundaries_facts, "not_reviewed": skipped}, schema=cr.RESULT_SCHEMA, context=ctx, images=images)
 
 
 def ask_brain(provider: Any, calls: List[Dict[str, Any]], request: AIRequest, boundary_ids: List[str], budget: int, timeout: Optional[float] = 60.0) -> Dict[str, Any]:
@@ -149,4 +152,5 @@ def ask_brain(provider: Any, calls: List[Dict[str, Any]], request: AIRequest, bo
     except AIProviderError as e:
         return {"verdicts": {}, "dropped": [], "ai": None, "error": f"{e.kind}: {str(e)[:200]}"}
     verdicts, dropped = cr.parse_verdicts(resp.result, boundary_ids)
-    return {"verdicts": verdicts, "dropped": dropped, "ai": {"provider": resp.provider, "model": resp.model, "response_hash": resp.response_hash()}, "error": None}
+    return {"verdicts": verdicts, "dropped": dropped, "ai": {"provider": resp.provider, "model": resp.model, "response_hash": resp.response_hash(),
+                                                                **({"images_sent": resp.metadata["images_sent"]} if "images_sent" in resp.metadata else {})}, "error": None}

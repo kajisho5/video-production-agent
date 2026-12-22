@@ -42,11 +42,14 @@ class AIUsage:
 @dataclass
 class AIRequest:
     """What the agent asks. `inputs` carries system-produced evidence summaries (observation / event ids and data),
-    never media, never credentials. `schema` describes the structured result the agent expects back."""
+    never media, never credentials. `schema` describes the structured result the agent expects back. `images` names local
+    pictures the request is about ({label, path}); it is not part of the payload, and a provider sends the files to a model
+    only when the user opted in (ADR-186)."""
     task_type: str
     inputs: Dict[str, Any]
     schema: Dict[str, Any] = field(default_factory=dict)
     context: Dict[str, Any] = field(default_factory=dict)   # profile name, intent, allowed vocabularies
+    images: List[Dict[str, str]] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         if self.task_type not in TASK_TYPES:

@@ -567,7 +567,7 @@ class Service:
         if not rows:
             return look
         self._ai_calls = list(d["provenance"].get("ai_calls") or [])
-        req = crr.build_request(look_no, rows, skipped, view, rec["level_limit_db"])
+        req = crr.build_request(look_no, rows, skipped, view, rec["level_limit_db"], self.workspace)
         if provider is None or not provider.available():
             look["ai_error"] = "no AI provider is configured"
         elif getattr(provider, "name", "") == "host" and getattr(provider, "recommendations", None) is None:

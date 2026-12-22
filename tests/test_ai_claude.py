@@ -154,6 +154,27 @@ class AnthropicProviderTests(unittest.TestCase):
         self.assertEqual(calls[0]["provider"], "anthropic")
         self.assertNotIn("sk-", json.dumps(ir.doc))
 
+    def test_params_an_intent_needs_are_typed_only_when_asked_for(self):
+        """ADR-186: word ranges, cuts, chapters and clips are lists the agent refuses as strings."""
+        def answer(params):
+            return lambda kw: message({"recommendations": [{"intent": "x", "asset_id": "a1", "statement": "s", "confidence": 0.9, "evidence": ["o1"], "params": params}],
+                                       "confidence": 0.9, "evidence": [], "reasoning": ""})
+        cases = {"word_cut": ("cut_words", [[0, 2], [5, 6]]), "semantic_delete": ("cuts", [{"words": [0, 2], "kind": "off_topic", "quote": "by the way"}]),
+                 "chapters": ("chapters", [{"segment": 0, "title": "Opening"}]), "shorts": ("clips", [{"first_segment": 0, "last_segment": 1, "hook": "h", "quote": "q"}])}
+        for entry, (key, value) in cases.items():
+            with self.subTest(entry=entry):
+                client = FakeClient(answer([{"key": key, "value": value}]))
+                req = request()
+                req.context[entry] = {"intent": entry}
+                resp = AnthropicProvider(client=client, env={}).complete(req)
+                self.assertEqual(resp.result["recommendations"][0]["params"], {key: value})
+                schema = client.calls[0]["output_config"]["format"]["schema"]
+                typed, plain = schema["properties"]["recommendations"]["items"]["properties"]["params"]["items"]["anyOf"]
+                self.assertIn(key, typed["properties"]["key"]["enum"])
+                self.assertEqual(typed["properties"]["value"]["type"], "array")
+                self.assertEqual(plain["properties"]["value"], {"type": "string"})
+        self.assertEqual(RESPONSE_SCHEMA["properties"]["recommendations"]["items"]["properties"]["params"]["items"]["type"], "object", "the shared schema is not changed")
+
     def test_payload_carries_no_absolute_paths(self):
         """ADR-069: observation data under path-like keys (media_probe `file`, `*_path`, `*_dir`) reaches the provider as a basename only."""
         from video_agent.media.analysis import scrub_for_ai
