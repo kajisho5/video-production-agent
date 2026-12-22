@@ -6,9 +6,12 @@
 # Velisa main's ecosystem.json) opens the "Nightly tests failed" issue (or comments on the open one): see the `nightly-failure` job.
 name: tests
 on:
+  # Files no test and no job reads: a change to these alone does not need the suite (the nightly run still covers main).
   pull_request:
+    paths-ignore: [AGENTS.md, CLAUDE.md, ECOSYSTEM_ROADMAP.md]
   push:
     branches: [main]
+    paths-ignore: [AGENTS.md, CLAUDE.md, ECOSYSTEM_ROADMAP.md]
   schedule:
     - cron: "17 18 * * *"   # 18:17 UTC every day (03:17 JST); off the hour, where scheduled runs queue up
   workflow_dispatch:

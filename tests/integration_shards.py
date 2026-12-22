@@ -19,30 +19,31 @@ import unittest
 
 MODULE = "tests.test_integration"
 
-# Measured seconds per class on the slower engine leg (ffmpeg-skill v2.24.1, ubuntu-latest). Balance only.
-# VideoEditingFeaturesRealTests: 222 measured, plus about 64 estimated for ADR-112's end-to-end stinger case (its local time at the class's CI / local ratio).
+# Measured seconds per class: the slowest of the three engine legs in CI run 50966257441 (2026-12-22), setUpClass included. Balance only.
 SECONDS = {
-    "RealMediaTests": 758, "IntegratedPipelineRealTests": 710, "AudioProductionRealTests": 309,
-    "VideoEditingFeaturesRealTests": 286, "VideoEditingOperationsRealTests": 192, "MediaAnalysisRealTests": 191,
-    "SubtitleFeaturesRealTests": 127, "VoiceEnhanceRealTests": 108, "SubtitleMuxRealTests": 96,
-    "ThumbnailFeaturesRealTests": 83, "MotionGraphicsFeaturesRealTests": 82, "NleBridgeRealTests": 69,
-    "PriorityAToolsRealTests": 68, "VideoEditingRealTests": 66, "DocumentVerifyRealTests": 57,
-    "IngestOffloadRealTests": 50, "CropProposalRealTests": 48, "MultiSourceSyncRealTests": 46,
-    "NoAudioSourceTests": 45, "FfmpegSkillContractTests": 44, "CameraSwitchRealTests": 44,
-    "TakeCrossfadeRealTests": 42, "ImagePrepareRealTests": 39, "SlideSyncRealTests": 36,
-    "FaceRedactionRealTests": 34, "TimelineExportRealTests": 33, "DubbingRealTests": 32, "SpeakerIdsRealTests": 32,
-    "SoundDesignBgmRealTests": 30, "ThumbnailDocumentRealTests": 23, "IngestFetchRealTests": 22,
-    "DiarizationRealTests": 22, "RemotionRealTests": 22, "BeatGridRealTests": 18, "TranscriptionRealTests": 18,
-    "PublishRealTests": 2, "ProductionContextRealTests": 1, "ProductionDecisionEngineRealTests": 1,
-    "SpeechToPlanRealTests": 1, "ConcatWholeFramesRealTests": 10, "PreflightRealTests": 70, "DeadlineRealTests": 110, "ChunkedRenderRealTests": 170, "FollowRecordingRealTests": 35,
-    "MicrophonesRealTests": 40, "TranscriptChaptersRealTests": 180, "ShortsSetRealTests": 820, "ProgressRealTests": 110, "FreezeReverseRealTests": 90, "RetakesRealTests": 60,
-    "MicrophonesRealTests": 40, "TranscriptChaptersRealTests": 180, "ShortsSetRealTests": 820, "ProgressRealTests": 110, "FreezeReverseRealTests": 90, "YoutubePassRealTests": 40,
-    "MicrophonesRealTests": 40, "TranscriptChaptersRealTests": 180, "ShortsSetRealTests": 820, "ProgressRealTests": 110, "FreezeReverseRealTests": 90, "DeliveryPresetsRealTests": 60,
-    "SpeakerPunchInRealTests": 80,   # ADR-179 / ADR-180: the YuNet face measurement and PUNCH_IN on a 24-second talking head (measured locally: about 75 s)
-    "SfxRealTests": 90,   # ADR-177: the 5-minute talk with nine effects, real sound-design-skill sfx-cues / audio-production MIX_AT / ffmpeg-skill mux
-    "MixAtRealTests": 8, "EmphasisRealTests": 1,   # ADR-171: MIX_AT on the real audio-production-skill; the Remotion render skips in CI (no npm install)
+    "RealMediaTests": 915, "IntegratedPipelineRealTests": 759, "ShortsSetRealTests": 369,
+    "AudioProductionRealTests": 358, "VideoEditingFeaturesRealTests": 345, "VideoEditingOperationsRealTests": 264,
+    "MediaAnalysisRealTests": 241, "SubtitleFeaturesRealTests": 160, "VoiceEnhanceRealTests": 150,
+    "PreflightRealTests": 142, "ChunkedRenderRealTests": 119, "SfxRealTests": 116, "DeadlineRealTests": 115,
+    "DeliveryPresetsRealTests": 110, "SubtitleMuxRealTests": 107, "ThumbnailFeaturesRealTests": 105,
+    "SpeakerPunchInRealTests": 97, "MotionGraphicsFeaturesRealTests": 92, "NleBridgeRealTests": 90,
+    "ProgressRealTests": 86, "FfmpegSkillContractTests": 81, "PriorityAToolsRealTests": 80,
+    "TranscriptChaptersRealTests": 78, "VideoEditingRealTests": 75, "DocumentVerifyRealTests": 68,
+    "FreezeReverseRealTests": 65, "IngestOffloadRealTests": 61, "NoAudioSourceTests": 59, "RetakesRealTests": 59,
+    "TakeCrossfadeRealTests": 56, "CropProposalRealTests": 55, "MultiSourceSyncRealTests": 52,
+    "YoutubePassRealTests": 52, "CameraSwitchRealTests": 49, "ImagePrepareRealTests": 47,
+    "FollowRecordingRealTests": 43, "FaceRedactionRealTests": 40, "SlideSyncRealTests": 39, "SpeakerIdsRealTests": 39,
+    "SoundDesignBgmRealTests": 38, "DubbingRealTests": 37, "TimelineExportRealTests": 37,
+    "ConcatWholeFramesRealTests": 34, "MicrophonesRealTests": 34, "EditViewRealTests": 32,
+    "ThumbnailDocumentRealTests": 30, "BeatGridRealTests": 26, "RemotionRealTests": 25, "IngestFetchRealTests": 24,
+    "DiarizationRealTests": 23, "TranscriptionRealTests": 20, "MixAtRealTests": 6, "EmphasisRealTests": 1,
+    "ProductionContextRealTests": 1, "ProductionDecisionEngineRealTests": 1, "PublishRealTests": 1,
+    "SpeechToPlanRealTests": 1,
 }
 DEFAULT_SECONDS = 60
+# What shard 1 runs besides its classes (the small real-Skill suites at the end of integration.yml, npm ci included): 5 to 6 minutes
+# in the same run. Counted as load it already has.
+SHARD_1_EXTRA_SECONDS = 330
 
 
 def discover() -> dict:
@@ -63,12 +64,14 @@ def discover() -> dict:
 
 
 def split(names, shards: int) -> list:
-    """Heaviest class first into the lightest shard so far; shards returned lightest first (shard 1 is the lightest)."""
+    """Heaviest class first into the least loaded shard so far; shard 1 starts with SHARD_1_EXTRA_SECONDS."""
     weight = lambda n: SECONDS.get(n, DEFAULT_SECONDS)   # noqa: E731
     bins = [[] for _ in range(shards)]
+    load = [SHARD_1_EXTRA_SECONDS if shards > 1 else 0] + [0] * (shards - 1)
     for name in sorted(names, key=lambda n: (-weight(n), n)):
-        min(bins, key=lambda b: sum(map(weight, b))).append(name)
-    bins.sort(key=lambda b: (sum(map(weight, b)), b))
+        i = min(range(shards), key=lambda i: load[i])
+        bins[i].append(name)
+        load[i] += weight(name)
     return [sorted(b) for b in bins]
 
 
