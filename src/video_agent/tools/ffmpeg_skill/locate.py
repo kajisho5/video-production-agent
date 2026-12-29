@@ -100,7 +100,7 @@ def locate_ffmpeg_skill(explicit: Optional[str] = None, env: Optional[Dict[str, 
     authoritative: List[Path] = []
     if explicit:
         authoritative.append(Path(explicit))
-    if env.get("VIDEO_AGENT_FFMPEG_SKILL_DIR"):
+    elif env.get("VIDEO_AGENT_FFMPEG_SKILL_DIR"):
         authoritative.append(Path(env["VIDEO_AGENT_FFMPEG_SKILL_DIR"]))
     # An explicit dir or the env var is the caller naming exactly where to look; if that candidate has no
     # checkout there, that is the answer (MISSING), not a cue to go on guessing sibling directories that

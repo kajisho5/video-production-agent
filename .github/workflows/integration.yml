@@ -13,7 +13,7 @@ permissions:
   contents: read
 jobs:
   integration:
-    # ADR-082 / ADR-121: the real-Skill suite against ffmpeg-skill main (4.x: Python 3.10+, FFmpeg 6.1+, contract_version 2.0), v3.15.1
+    # ADR-082 / ADR-121: the real-Skill suite against ffmpeg-skill v4.40.44 (4.x: Python 3.10+, FFmpeg 6.1+, contract_version 2.0), v3.15.1
     # (the last 3.x, contract_version 2.0) and v2.24.1 (the last 2.x, contract_version 1.0), all inside
     # SUPPORTED_MIN..SUPPORTED_MAX_EXCLUSIVE. Python 3.11 / Ubuntu's FFmpeg (>= 6.1) satisfy all three. The unit job's Python 3.9 legs never run ffmpeg-skill (fakes only), so they are unaffected by 3.0's floor.
     # ffmpeg-skill is not in the lock: every leg is cloned by name here, for `tests` and for `canary` alike.
@@ -29,7 +29,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ffmpeg_skill: ["main", "v3.15.1", "v2.24.1"]
+        ffmpeg_skill: ["v4.40.44", "v3.15.1", "v2.24.1"]
         shard: [1, 2, 3, 4, 5, 6]
     name: integration (ffmpeg-skill ${{ matrix.ffmpeg_skill }}, shard ${{ matrix.shard }})
     continue-on-error: ${{ inputs.siblings == 'main' }}

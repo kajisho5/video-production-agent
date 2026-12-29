@@ -241,20 +241,27 @@ class CapabilityResolver:
                 caps["transcription"] = Capability("transcription", "MISSING", f"found at {ts.describe()} but unusable: {str(e)[:160]}")
         else:
             caps["transcription"] = Capability("transcription", "MISSING", "set VIDEO_AGENT_TRANSCRIPTION_DIR to a transcription-skill checkout or install `transcription`")
+        # A binary-only directory is delegated to the editor. Never register it as a scripts checkout.
+        editing_dir = str(skill.root) if skill else self.skill_dir or self.env.get("VIDEO_AGENT_FFMPEG_SKILL_DIR")
+        native = bool(editing_dir and not skill)
         # video-editing-skill (external editing Skill, ADR-028): located checkout / console script, its contract and its own doctor
-        # (which asks ffmpeg-skill for ffmpeg / ffprobe). AVAILABLE only when the Skill says it is ready; anything else is MISSING —
-        # a half-usable editing engine is never guessed at.
+        # Only a verified frame CUT can be exposed on its own as DEGRADED.
+        # The full package remains gated on the complete doctor report.
         ve = locate_video_editing(self.video_editing_dir, self.env)
         if ve:
             try:
-                ad = VideoEditingAdapter(ve, timeout=120.0, ffmpeg_skill_dir=str(skill.root) if skill else None)
-                doc = ad.doctor()
+                ad = VideoEditingAdapter(ve, timeout=120.0, ffmpeg_skill_dir=editing_dir, native_cut_only=native)
+                doc = ad.native_report or ad.doctor()
                 drift = ad.drift()
                 ok = bool(doc.get("ok")) and not ad.breaking_drift()
                 detail = f"{ad.version} at {ve.describe()} (doctor {'ok' if doc.get('ok') else doc.get('summary', 'not ready')})" + ("; contract drift: " + "; ".join(drift)[:200] if drift else "")
-                caps["video-editing"] = Capability("video-editing", "AVAILABLE" if ok else "MISSING", detail,
+                if native:
+                    detail = f"{editing_dir}: only video-editing/cut (frame precision)"
+                    caps["ffmpeg-skill"] = Capability("ffmpeg-skill", "DEGRADED", detail,
+                                                      {"root": editing_dir, "version": doc["engine"]["version"], "tools": sorted(ad.tools)})
+                caps["video-editing"] = Capability("video-editing", "DEGRADED" if native else ("AVAILABLE" if ok else "MISSING"), detail,
                                                    {"version": ad.version, "root": ve.describe(), "contract": ad.contract.get("schema"), "tools": sorted(ad.tools),
-                                                    "operations": ad.lowering.supported_types(), "contract_only": ad.lowering.contract_only(),
+                                                    "operations": ["CUT"] if native else ad.lowering.supported_types(), "contract_only": ad.lowering.contract_only(),
                                                     "unsupported": [u.get("type") for u in ad.contract.get("unsupported") or []],
                                                     "engine": dict(ad.contract.get("engine") or {}), "doctor_ok": bool(doc.get("ok")), "problems": list(doc.get("problems") or []),
                                                     "doctor": {c.get("check"): c.get("status") for c in doc.get("checks") or [] if isinstance(c, dict)}, "drift": drift})
