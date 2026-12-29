@@ -483,7 +483,7 @@ class VideoEditingAdapter(ToolAdapter):
             raise ToolError(f"video-editing: unsupported tool {tool} (contract tools: {sorted(self.tools)})")
         if not self.supports(tool):
             raise ToolError(f"video-editing: tool {tool} is declared by the contract but has no lowering in this adapter (contract drift: review the adapter)")
-        if self.native_report and (args.get("precision", "frame") != "frame" or args.get("accurate") is False or args.get("segment_cache")):
+        if self.native_report and (args.get("precision", "frame") != "frame" or args.get("accurate", True) is not True or args.get("segment_cache")):
             raise ToolError("video-editing: native CUT requires frame precision without segment_cache")
         out_ref = args.get("output")
         if not isinstance(out_ref, str) or not out_ref:

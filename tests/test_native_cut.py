@@ -18,8 +18,24 @@ class NativeCutTests(unittest.TestCase):
         self.assertTrue(adapter.supports("video-editing/cut"))
         self.assertFalse(adapter.supports("video-editing/trim"))
         self.assertFalse(adapter.supports("video-editing/concat"))
-        with self.assertRaises(ToolError):
-            adapter.build_request("video-editing/cut", {"precision": "smart"}, {})
+        for params in ({"precision": "smart"}, {"accurate": None}, {"accurate": False}, {"accurate": 1}):
+            with self.subTest(params=params), self.assertRaisesRegex(ToolError, "native CUT requires frame precision"):
+                adapter.build_request("video-editing/cut", params, {})
+
+    def test_explicit_engine_takes_precedence_over_environment(self):
+        from pathlib import Path
+        from tests.tmp_dirs import tmp_dir
+        from video_agent.tools.ffmpeg_skill.locate import locate_ffmpeg_skill
+
+        root = Path(tmp_dir(self, "explicit_engine_"))
+        (root / "scripts").mkdir()
+        (root / "scripts" / "probe.py").touch()
+        native = root / "binary-only"
+        native.mkdir()
+        with patch("video_agent.tools.ffmpeg_skill.locate.FfmpegSkill.catalog_check"):
+            env = {"VIDEO_AGENT_FFMPEG_SKILL_DIR": str(root)}
+            self.assertEqual(locate_ffmpeg_skill(env=env).root, root.resolve())
+            self.assertIsNone(locate_ffmpeg_skill(str(native), env=env))
 
     def test_doctor_alone_is_insufficient(self):
         with self.assertRaises(ToolError):
@@ -49,10 +65,14 @@ class BinaryEngineIntegration(unittest.TestCase):
         subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=25:duration=4",
                         "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=4",
                         "-c:v", "libx264", "-c:a", "aac", str(source)], check=True, timeout=60)
-        service = Service(workspace=str(ws), video_editing_dir=os.environ["VIDEO_AGENT_VIDEO_EDITING_DIR"],
-                          ffmpeg_skill_dir=str(engine))
-        router = service.adapter([str(root)])
-        caps = service.caps.resolve()
+        legacy = root / "legacy"
+        (legacy / "scripts").mkdir(parents=True)
+        (legacy / "scripts" / "probe.py").touch()
+        with patch.dict(os.environ, {"VIDEO_AGENT_FFMPEG_SKILL_DIR": str(legacy)}):
+            service = Service(workspace=str(ws), video_editing_dir=os.environ["VIDEO_AGENT_VIDEO_EDITING_DIR"],
+                              ffmpeg_skill_dir=str(engine))
+            router = service.adapter([str(root)])
+            caps = service.caps.resolve()
         for name in ("ffmpeg-skill", "video-editing"):
             self.assertEqual(caps[name].status, "DEGRADED", caps[name].detail)
         op = Operation(tool="video-editing/cut", inputs=["x"], outputs=["y"],
