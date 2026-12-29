@@ -2577,3 +2577,19 @@ It rejected:
 - Not done: the edit view's contact sheets are not sent. Not measured: the real API (no credentials here), so neither the quality of a review with frames nor the acceptance of these schemas by the service is confirmed; the schemas use only features the documentation lists as supported (https://platform.claude.com/docs/en/build-with-claude/structured-outputs/schema-rules).
 - Contract: additive (an environment variable, `AIRequest.images`, `ai.images_sent`).
 - Verification: `tests/test_ai_claude.py`, `tests/test_cut_review.py` (with an injected client).
+
+### ADR-188 — Scope a binary-only engine to video-editing frame CUT
+
+An explicitly configured engine without scripts can participate through the editor's
+doctor. Require the selected root, a ready engine, a compatible contract and the
+frame CUT capability. The router registers only video-editing/cut. The engine
+and editor are DEGRADED, with the limited operation named in evidence. Other
+tools must not be dispatched through a fabricated Python checkout. A previous
+editor without this capability is ineligible. No pin or general version range changes.
+
+The Python integration suite calls scripts/_contract.py and exercises the
+whole catalog. Keep its three engine versions on 4.40.44, 3.15.1 and 2.24.1.
+Test the Rust main branch separately through Service, using a compatible
+editor fixture and generated audio and video. Verify output timing and
+frame count. This fixture does not replace the release pins or enable the
+other editing operations on the native path.

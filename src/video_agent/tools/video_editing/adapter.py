@@ -341,7 +341,8 @@ class VideoEditingAdapter(ToolAdapter):
     name = SKILL_ID
 
     def __init__(self, skill: Optional[VideoEditingSkill] = None, workspace: Optional[str] = None, allowed_inputs: Optional[List[str]] = None,
-                 contract: Optional[Dict[str, Any]] = None, timeout: float = 3600.0, ffmpeg_skill_dir: Optional[str] = None, path_policy: Optional[PathPolicy] = None):
+                 contract: Optional[Dict[str, Any]] = None, timeout: float = 3600.0, ffmpeg_skill_dir: Optional[str] = None, path_policy: Optional[PathPolicy] = None,
+                 native_cut_only: bool = False):
         self.skill = skill or locate_video_editing()
         if not self.skill:
             raise ToolError("video-editing-skill not found (set VIDEO_AGENT_VIDEO_EDITING_DIR or install the `video-editing` command)")
@@ -359,6 +360,17 @@ class VideoEditingAdapter(ToolAdapter):
         self.tools: Dict[str, Dict[str, Any]] = {t["tool_id"]: t for t in self.contract["tools"]}
         self.retryable: Dict[str, bool] = dict(self.contract["errors"]["retryable_default"])
         self.lowering = Lowering(self.contract, self.workspace)
+        self.native_report: Optional[Dict[str, Any]] = None
+        if native_cut_only:
+            doc = self.doctor()
+            engine = doc.get("engine") or {}
+            if (not self.ffmpeg_skill_dir or engine.get("root") != self.ffmpeg_skill_dir or engine.get("ready") is not True
+                    or "frame" not in (engine.get("native_cut") or {}).get("precision", [])
+                    or "CUT" not in doc.get("supported_operations", []) or self.breaking_drift()
+                    or "video-editing/cut" not in self.tools):
+                raise ContractError(f"{self.ffmpeg_skill_dir}: native frame CUT unavailable: {str(doc.get('summary', 'no CUT capability'))[:240]}")
+            self.native_report = doc
+            self.tools = {"video-editing/cut": self.tools["video-editing/cut"]}
 
     # ---- process boundary (argv list only; the request travels on stdin)
     def _invoke(self, argv: List[str], stdin: Optional[str] = None, timeout: Optional[float] = None) -> "tuple[int, str, str]":
@@ -412,11 +424,11 @@ class VideoEditingAdapter(ToolAdapter):
 
     def describe(self) -> Dict[str, Any]:
         return {"name": self.name, "version": self.version, "root": self.skill.describe(), "schemas": dict(self.contract.get("schemas") or {}),
-                "tools": sorted(self.tools), "operations": self.lowering.supported_types(), "contract_only": self.lowering.contract_only(),
+                "tools": sorted(self.tools), "operations": ["CUT"] if self.native_report else self.lowering.supported_types(), "contract_only": self.lowering.contract_only(),
                 "engine": dict(self.contract.get("engine") or {}), "workspace": self.workspace, "allowed_inputs": list(self.allowed_inputs)}
 
     def package(self) -> SkillPackage:
-        return package_from_contract(self.contract)
+        return package_from_contract(dict(self.contract, tools=list(self.tools.values())))
 
     def supports(self, tool: str) -> bool:
         """Declared by the installed contract AND lowered by this adapter: a contract that grew a type this adapter cannot lower
@@ -471,6 +483,8 @@ class VideoEditingAdapter(ToolAdapter):
             raise ToolError(f"video-editing: unsupported tool {tool} (contract tools: {sorted(self.tools)})")
         if not self.supports(tool):
             raise ToolError(f"video-editing: tool {tool} is declared by the contract but has no lowering in this adapter (contract drift: review the adapter)")
+        if self.native_report and (args.get("precision", "frame") != "frame" or args.get("accurate") is False or args.get("segment_cache")):
+            raise ToolError("video-editing: native CUT requires frame precision without segment_cache")
         out_ref = args.get("output")
         if not isinstance(out_ref, str) or not out_ref:
             raise ToolError("video-editing: an output reference is required (this Skill's tools always write media)")

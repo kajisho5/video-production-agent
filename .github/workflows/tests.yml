@@ -35,7 +35,7 @@ jobs:
       - uses: actions/setup-python@v5
         with: {python-version: "${{ matrix.python }}"}
       - run: pip install -e .
-      - run: python -m unittest -v tests/test_unit.py
+      - run: python -m unittest -v tests/test_unit.py tests/test_native_cut.py
       # Phase 3 (ADR-031 / ADR-032): the five finishing-Skill adapters against their fake processes, and the integrated pipeline on the fake engine + fake Skills
       - run: python -m unittest -v tests/test_adapter_subtitle.py tests/test_adapter_thumbnail.py tests/test_adapter_color_grading.py tests/test_adapter_motion_graphics.py tests/test_adapter_qc.py
       - run: python -m unittest -v tests/test_pipeline.py
@@ -78,18 +78,45 @@ jobs:
       # ADR-185: QA's nle_layers compares an element layer with the programme's picture (motion-graphics-skill 1.1.0's programme.frames / video_duration), not the whole file; fake motion-graphics-skill (the real-engine class skips without the Skills)
       - run: python -m unittest -v tests/test_nle_layers_video_length.py
       - run: python evals/run.py
+  native:
+    # Exercise the Rust engine on main separately. The pinned sibling suite
+    # requires Python scripts. This editor fixture has binary discovery.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.11"}
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: pip install -e .
+      - uses: actions/checkout@v4
+        with:
+          repository: kajisho5/video-editing-skill
+          ref: 2c25202c886e525f302953741b7ba75d8822ce25
+          path: vendor/video-editing-skill
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: kajisho5/ffmpeg-skill
+          ref: main
+          path: vendor/ffmpeg-skill
+          persist-credentials: false
+      - run: cargo build --locked --manifest-path vendor/ffmpeg-skill/Cargo.toml --bin ffmpeg-skill
+      - run: python -m unittest -v tests.test_native_cut.BinaryEngineIntegration
+        env:
+          TEST_NATIVE_ENGINE: ${{ github.workspace }}/vendor/ffmpeg-skill/target/debug
+          VIDEO_AGENT_VIDEO_EDITING_DIR: ${{ github.workspace }}/vendor/video-editing-skill
   integration:
     # ADR-117: the real-Skill suite (.github/workflows/integration.yml), with every sibling Skill at the release its pin was taken from
     # (integration/siblings.lock.json: tag, commit, and the tag's contract/contract.json equal to the pin). A sibling's main moving cannot
     # turn this run red; the nightly `canary` workflow runs the same suite against the siblings' mains and reports, without failing.
-    # ffmpeg-skill has three legs: main, v3.15.1 (ADR-121) and v2.24.1.
+    # The scripts-based engine suite has three legs: v4.40.44, v3.15.1 (ADR-121) and v2.24.1.
     uses: ./.github/workflows/integration.yml
     with:
       siblings: lock
   nightly-failure:
     # Only for the nightly run: make its failure visible as an issue. One open issue at a time; later failures comment on it.
     name: report nightly failure
-    needs: [unit, integration]   # `integration` is every engine leg x shard
+    needs: [unit, integration, native]   # `integration` is every engine leg x shard
     if: failure() && github.event_name == 'schedule'
     runs-on: ubuntu-latest
     permissions:
@@ -102,7 +129,7 @@ jobs:
         run: |
           body="The nightly \`tests\` run failed on \`${GITHUB_SHA}\`: ${RUN_URL}
 
-          The integration job runs the sibling Skills at the releases in integration/siblings.lock.json (ADR-117), so the usual cause is ffmpeg-skill main (its main leg), Velisa main's ecosystem.json, or a change on this repository's main. Sibling Skills' mains are the canary workflow's. Close this issue once a nightly run is green again."
+          The integration job runs the sibling Skills at the releases in integration/siblings.lock.json (ADR-117), so the usual cause is the native engine on ffmpeg-skill main, Velisa main's ecosystem.json, or a change on this repository's main. Sibling Skills' mains are the canary workflow's. Close this issue once a nightly run is green again."
           number="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/issues?state=open&per_page=100" \
             | jq -s --arg t "$TITLE" '[.[][] | select(.pull_request == null and .title == $t) | .number] | first // empty')"
           if [ -n "$number" ]; then
